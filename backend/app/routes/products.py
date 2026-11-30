@@ -1,7 +1,8 @@
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-
+from app.models import User
+from app.core.dependencies import get_product_manager
 from app.database import get_db
 from app.models import Product
 from app.schemas import ProductCreate, ProductUpdate, ProductResponse
@@ -21,7 +22,8 @@ router = APIRouter(
 )
 def create_product(
     product: ProductCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_product_manager)
 ):
     db_product = Product(**product.model_dump())
 

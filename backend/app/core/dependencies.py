@@ -100,7 +100,7 @@ def get_current_vendor(
 
 
 # Admin-only access
-def get_current_admin(
+def get_current_admin(  
     current_user: User = Depends(require_roles("admin"))
 ):
     return current_user

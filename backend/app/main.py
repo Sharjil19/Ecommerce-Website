@@ -1,9 +1,14 @@
 
 from fastapi import FastAPI
+
 from app.routes import products
 from app.routes import auth
+from app.routes import vendors
+from app.routes import admin
+
 from app.database import Base, engine
 from app import models
+
 
 Base.metadata.create_all(bind=engine)
 
@@ -17,6 +22,8 @@ app = FastAPI(
 #Register product routes
 app.include_router(products.router)
 app.include_router(auth.router)
+app.include_router(vendors.router)
+app.include_router(admin.router)
 
 # Root endpoint
 @app.get("/")

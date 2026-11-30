@@ -1,5 +1,17 @@
-from sqlalchemy import Boolean, DateTime, func
-from sqlalchemy import Column, Integer, String, Text, Numeric
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    func,
+    Column,
+    Integer,
+    String,
+    Text,
+    Numeric,
+    ForeignKey
+)
+from sqlalchemy.orm import relationship
+
 from app.database import Base
 
 
@@ -42,3 +54,51 @@ class User(Base):
         nullable=False
     )
 
+    # One user can have one vendor profile
+    vendor_profile = relationship(
+        "VendorProfile",
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan"
+    )
+
+
+class VendorProfile(Base):
+    __tablename__ = "vendor_profiles"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        unique=True,
+        nullable=False,
+        index=True
+    )
+
+    business_name = Column(String(150), nullable=False)
+
+    business_description = Column(Text, nullable=True)
+
+    contact_phone = Column(String(20), nullable=False)
+
+    business_address = Column(Text, nullable=False)
+
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False
+    )
+
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False
+    )
+
+    # Link this profile back to its user
+    user = relationship(
+        "User",
+        back_populates="vendor_profile"
+    )

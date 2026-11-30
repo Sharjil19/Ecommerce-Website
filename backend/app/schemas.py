@@ -20,7 +20,7 @@ class ProductUpdate(BaseModel):
     stock: Optional[int] = Field(default=None, ge=0)
     category: Optional[str] = None
 
-
+    
 class ProductResponse(ProductCreate):
     id: int
 
@@ -53,3 +53,60 @@ class UserLogin(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"  
+
+# -----------------------------
+# Vendor Profile Schemas
+# -----------------------------
+
+class VendorProfileCreate(BaseModel):
+    business_name: str = Field(min_length=2, max_length=150)
+    business_description: Optional[str] = None
+    contact_phone: str = Field(min_length=7, max_length=20)
+    business_address: str = Field(min_length=5)
+
+
+class VendorProfileUpdate(BaseModel):
+    business_name: Optional[str] = Field(
+        default=None,
+        min_length=2,
+        max_length=150
+    )
+    business_description: Optional[str] = None
+    contact_phone: Optional[str] = Field(
+        default=None,
+        min_length=7,
+        max_length=20
+    )
+    business_address: Optional[str] = Field(
+        default=None,
+        min_length=5
+    )
+
+
+class VendorProfileResponse(BaseModel):
+    id: int
+    user_id: int
+    business_name: str
+    business_description: Optional[str] = None
+    contact_phone: str
+    business_address: str
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+# -----------------------------
+# Admin Vendor Schemas
+# -----------------------------
+
+class AdminVendorResponse(BaseModel):
+    id: int
+    full_name: str
+    email: EmailStr
+    is_active: bool
+    vendor_status: Optional[str] = None
+    created_at: datetime
+    vendor_profile: Optional[VendorProfileResponse] = None
+
+    model_config = ConfigDict(from_attributes=True)

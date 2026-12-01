@@ -5,6 +5,7 @@ from app.routes import products
 from app.routes import auth
 from app.routes import vendors
 from app.routes import admin
+from app.routes import cart
 
 from app.database import Base, engine
 from app import models
@@ -24,6 +25,7 @@ app.include_router(products.router)
 app.include_router(auth.router)
 app.include_router(vendors.router)
 app.include_router(admin.router)
+app.include_router(cart.router)
 
 # Root endpoint
 @app.get("/")

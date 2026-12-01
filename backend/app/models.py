@@ -8,7 +8,8 @@ from sqlalchemy import (
     String,
     Text,
     Numeric,
-    ForeignKey
+    ForeignKey,
+    UniqueConstraint
 )
 from sqlalchemy.orm import relationship
 
@@ -41,6 +42,12 @@ class Product(Base):
     vendor = relationship(
         "User",
         back_populates="products"
+    )
+
+    # Relationship with CartItem
+    cart_items = relationship(
+    "CartItem",
+    back_populates="product"
     )
 
 
@@ -86,6 +93,14 @@ class User(Base):
         cascade="all, delete-orphan"
     )
 
+    # One user can have one shopping cart
+    cart = relationship(
+    "Cart",
+    back_populates="user",
+    uselist=False,
+    cascade="all, delete-orphan"
+    )
+
 
 class VendorProfile(Base):
     __tablename__ = "vendor_profiles"
@@ -125,4 +140,98 @@ class VendorProfile(Base):
     user = relationship(
         "User",
         back_populates="vendor_profile"
+    )
+
+
+# -----------------------------
+# Shopping Cart Model
+# -----------------------------
+
+class Cart(Base):
+    __tablename__ = "carts"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        unique=True,
+        nullable=False,
+        index=True
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False
+    )
+
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False
+    )
+
+    # Link cart to its customer
+    user = relationship(
+        "User",
+        back_populates="cart"
+    )
+
+    # One cart can contain multiple items
+    items = relationship(
+        "CartItem",
+        back_populates="cart",
+        cascade="all, delete-orphan"
+    )
+
+
+# -----------------------------
+# Shopping Cart Item Model
+# -----------------------------
+
+class CartItem(Base):
+    __tablename__ = "cart_items"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "cart_id",
+            "product_id",
+            name="uq_cart_product"
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    cart_id = Column(
+        Integer,
+        ForeignKey("carts.id"),
+        nullable=False,
+        index=True
+    )
+
+    product_id = Column(
+        Integer,
+        ForeignKey("products.id"),
+        nullable=False,
+        index=True
+    )
+
+    quantity = Column(
+        Integer,
+        nullable=False,
+        default=1
+    )
+
+    # Link item to its cart
+    cart = relationship(
+        "Cart",
+        back_populates="items"
+    )
+
+    # Link item to its product
+    product = relationship(
+        "Product",
+        back_populates="cart_items"
     )

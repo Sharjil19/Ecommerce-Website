@@ -1,9 +1,10 @@
+from datetime import datetime
 from pydantic import EmailStr
 from typing import Literal
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Optional
-
+from decimal import Decimal
 
 class ProductCreate(BaseModel):
     name: str
@@ -110,3 +111,32 @@ class AdminVendorResponse(BaseModel):
     vendor_profile: Optional[VendorProfileResponse] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+# -----------------------------
+# Shopping Cart Schemas
+# -----------------------------
+
+class CartItemAdd(BaseModel):
+    product_id: int = Field(gt=0)
+    quantity: int = Field(default=1, gt=0)
+
+
+class CartItemUpdate(BaseModel):
+    quantity: int = Field(gt=0)
+
+
+class CartItemResponse(BaseModel):
+    id: int
+    product_id: int
+    product_name: str
+    quantity: int
+    unit_price: Decimal
+    line_total: Decimal
+
+
+class CartResponse(BaseModel):
+    id: int
+    user_id: int
+    items: list[CartItemResponse]
+    total_amount: Decimal

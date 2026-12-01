@@ -1,10 +1,9 @@
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from app.models import User
 from app.core.dependencies import get_product_manager
 from app.database import get_db
-from app.models import Product
+from app.models import Product, User
 from app.schemas import ProductCreate, ProductUpdate, ProductResponse
 
 
@@ -25,7 +24,18 @@ def create_product(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_product_manager)
 ):
-    db_product = Product(**product.model_dump())
+    db_product = Product(
+        name=product.name,
+        description=product.description,
+        price=product.price,
+        stock=product.stock,
+        category=product.category,
+        vendor_id=(
+            current_user.id
+            if current_user.role == "vendor"
+            else None
+        )
+    )
 
     db.add(db_product)
     db.commit()
@@ -34,10 +44,22 @@ def create_product(
     return db_product
 
 
-# 2. Get all products
-@router.get("/", response_model=list[ProductResponse])
-def get_products(db: Session = Depends(get_db)):
-    return db.query(Product).all()
+# 2. Get products belonging to the current vendor
+# Admin can view all products through this endpoint
+@router.get(
+    "/my",
+    response_model=list[ProductResponse]
+)
+def get_my_products(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_product_manager)
+):
+    if current_user.role == "admin":
+        return db.query(Product).all()
+
+    return db.query(Product).filter(
+        Product.vendor_id == current_user.id
+    ).all()
 
 
 # 3. Get product by ID
@@ -62,7 +84,8 @@ def get_product(
 def update_product(
     product_id: int,
     product_data: ProductUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_product_manager)
 ):
     product = db.get(Product, product_id)
 
@@ -71,6 +94,13 @@ def update_product(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Product not found"
         )
+
+    if current_user.role == "vendor":
+        if product.vendor_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can only update your own products"
+            )
 
     update_data = product_data.model_dump(exclude_unset=True)
 
@@ -87,7 +117,8 @@ def update_product(
 @router.delete("/{product_id}")
 def delete_product(
     product_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_product_manager)
 ):
     product = db.get(Product, product_id)
 
@@ -96,6 +127,13 @@ def delete_product(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Product not found"
         )
+
+    if current_user.role == "vendor":
+        if product.vendor_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can only delete your own products"
+            )
 
     db.delete(product)
     db.commit()

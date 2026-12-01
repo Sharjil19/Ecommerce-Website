@@ -23,7 +23,7 @@ class ProductUpdate(BaseModel):
     
 class ProductResponse(ProductCreate):
     id: int
-
+    vendor_id: Optional[int] = None
     model_config = ConfigDict(from_attributes=True)
 
 

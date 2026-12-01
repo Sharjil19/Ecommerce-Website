@@ -19,11 +19,29 @@ class Product(Base):
     __tablename__ = "products"
 
     id = Column(Integer, primary_key=True, index=True)
+
     name = Column(String(150), nullable=False)
+
     description = Column(Text, nullable=True)
+
     price = Column(Numeric(10, 2), nullable=False)
+
     stock = Column(Integer, default=0, nullable=False)
+
     category = Column(String(100), nullable=False)
+
+    # Link product to its vendor
+    vendor_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        nullable=True
+    )
+
+    # Relationship with User model
+    vendor = relationship(
+        "User",
+        back_populates="products"
+    )
 
 
 class User(Base):
@@ -52,6 +70,12 @@ class User(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         nullable=False
+    )
+
+    # One user can have multiple products
+    products = relationship(
+        "Product",
+        back_populates="vendor"
     )
 
     # One user can have one vendor profile

@@ -140,3 +140,59 @@ class CartResponse(BaseModel):
     user_id: int
     items: list[CartItemResponse]
     total_amount: Decimal
+
+
+# -----------------------------
+# Order Schemas
+# -----------------------------
+
+class OrderCreate(BaseModel):
+    shipping_address: str = Field(min_length=10, max_length=1000)
+
+
+class OrderItemResponse(BaseModel):
+    id: int
+    product_id: int
+    product_name: str
+    quantity: int
+    unit_price: Decimal
+    line_total: Decimal
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class OrderResponse(BaseModel):
+    id: int
+    user_id: int
+    shipping_address: str
+    total_amount: Decimal
+    status: str
+    payment_status: str
+    created_at: datetime
+    items: list[OrderItemResponse]
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class OrderStatusUpdate(BaseModel):
+    status: Literal[
+        "processing",
+        "shipped",
+        "delivered",
+        "cancelled"
+    ]
+
+
+class VendorOrderItemResponse(BaseModel):
+    product_id: int
+    product_name: str
+    quantity: int
+    unit_price: Decimal
+    line_total: Decimal
+
+
+class VendorOrderResponse(BaseModel):
+    order_id: int
+    created_at: datetime
+    status: str
+    items: list[VendorOrderItemResponse]

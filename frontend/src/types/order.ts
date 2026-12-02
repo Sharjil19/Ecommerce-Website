@@ -1,0 +1,49 @@
+export type OrderStatus =
+  | "pending"
+  | "processing"
+  | "shipped"
+  | "delivered"
+  | "cancelled";
+
+export interface OrderCreate {
+  shipping_address: string;
+}
+
+export interface OrderItemResponse {
+  id: number;
+  product_id: number;
+  product_name: string;
+  quantity: number;
+  unit_price: string;
+  line_total: string;
+}
+
+export interface OrderResponse {
+  id: number;
+  user_id: number;
+  shipping_address: string;
+  total_amount: string;
+  status: string;
+  payment_status: string;
+  created_at: string;
+  items: OrderItemResponse[];
+}
+
+export interface OrderStatusUpdate {
+  status: "processing" | "shipped" | "delivered" | "cancelled";
+}
+
+export interface VendorOrderItemResponse {
+  product_id: number;
+  product_name: string;
+  quantity: number;
+  unit_price: string;
+  line_total: string;
+}
+
+export interface VendorOrderResponse {
+  order_id: number;
+  created_at: string;
+  status: string;
+  items: VendorOrderItemResponse[];
+}

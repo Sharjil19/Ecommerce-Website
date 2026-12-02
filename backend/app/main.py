@@ -7,6 +7,9 @@ from app.routes import vendors
 from app.routes import admin
 from app.routes import cart
 from app.routes import orders
+from app.routes import payments
+
+
 from app.database import Base, engine
 from app import models
 
@@ -27,6 +30,7 @@ app.include_router(vendors.router)
 app.include_router(admin.router)
 app.include_router(cart.router)
 app.include_router(orders.router)
+app.include_router(payments.router)
 
 # Root endpoint
 @app.get("/")

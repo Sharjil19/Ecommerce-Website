@@ -196,3 +196,23 @@ class VendorOrderResponse(BaseModel):
     created_at: datetime
     status: str
     items: list[VendorOrderItemResponse]
+
+class PaymentOrderResponse(BaseModel):
+    order_id: int
+    razorpay_order_id: str
+    razorpay_key_id: str
+    amount: int
+    currency: str
+
+
+class PaymentVerificationRequest(BaseModel):
+    razorpay_order_id: str
+    razorpay_payment_id: str
+    razorpay_signature: str
+
+
+class PaymentVerificationResponse(BaseModel):
+    order_id: int
+    payment_status: str
+    razorpay_payment_id: str
+    message: str

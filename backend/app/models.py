@@ -265,6 +265,19 @@ class Order(Base):
         nullable=False
     )
 
+
+    razorpay_order_id = Column(
+        String(100),
+        nullable=True,
+        unique=True
+    )
+
+    razorpay_payment_id = Column(
+        String(100),
+        nullable=True,
+        unique=True
+    )
+
     created_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),

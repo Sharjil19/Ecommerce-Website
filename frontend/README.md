@@ -36,6 +36,10 @@ const profile = await apiClient.get<UserResponse>("/auth/me", {
 });
 ```
 
+## Customer authentication
+
+The customer authentication provider validates every saved session by calling `/auth/me` and accepts only profiles whose actual `role` is `"customer"`. Login stores the verified access token in `sessionStorage` for the current browser tab. This is a temporary frontend-only approach: JavaScript running on the page can read that token, so it remains exposed to XSS and is not equivalent to a secure HttpOnly cookie. No refresh-token or logout API is available; logout clears the tab's stored token locally.
+
 ## Integration limitations
 
 - The backend currently has no public `GET /products` catalogue endpoint. The home page therefore shows an explicit integration placeholder, not sample products.

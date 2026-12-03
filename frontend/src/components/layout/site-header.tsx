@@ -1,23 +1,97 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useAuth } from "@/components/auth/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Container } from "@/components/ui/container";
 
 const navigation = [
-  { href: "#top", label: "Home" },
-  { href: "#catalogue", label: "Storefront" },
-  { href: "#about", label: "About" },
+  { href: "/#top", label: "Home" },
+  { href: "/#catalogue", label: "Storefront" },
+  { href: "/#about", label: "About" },
 ];
 
 export function SiteHeader() {
   const [menuOpen, setMenuOpen] = useState(false);
+  const router = useRouter();
+  const { signOut, status, user } = useAuth();
+
+  function handleSignOut() {
+    signOut();
+    setMenuOpen(false);
+    router.push("/");
+  }
+
+  function renderAuthLinks(mobile = false) {
+    if (status === "loading") {
+      return (
+        <span
+          aria-label="Restoring customer session"
+          className={`h-9 w-28 animate-pulse rounded-xl bg-soft ${mobile ? "mx-3 my-2" : ""}`}
+        />
+      );
+    }
+
+    if (status === "authenticated" && user?.role === "customer") {
+      return (
+        <>
+          <Link
+            href="/account"
+            onClick={() => setMenuOpen(false)}
+            className={
+              mobile
+                ? "rounded-lg px-3 py-3 text-sm font-medium text-foreground hover:bg-soft"
+                : "text-sm font-semibold text-foreground transition hover:text-brand"
+            }
+          >
+            My account
+          </Link>
+          <Button
+            onClick={handleSignOut}
+            variant={mobile ? "outline" : "ghost"}
+            className={mobile ? "mt-2 w-full" : ""}
+          >
+            Log out
+          </Button>
+        </>
+      );
+    }
+
+    return (
+      <>
+        <Link
+          href="/login"
+          onClick={() => setMenuOpen(false)}
+          className={
+            mobile
+              ? "rounded-lg px-3 py-3 text-sm font-medium text-foreground hover:bg-soft"
+              : "text-sm font-semibold text-foreground transition hover:text-brand"
+          }
+        >
+          Login
+        </Link>
+        <Link
+          href="/register"
+          onClick={() => setMenuOpen(false)}
+          className={
+            mobile
+              ? "mt-2 rounded-xl bg-brand px-4 py-3 text-center text-sm font-semibold text-white hover:bg-brand-dark"
+              : "rounded-xl bg-brand px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-dark"
+          }
+        >
+          Register
+        </Link>
+      </>
+    );
+  }
 
   return (
     <header className="relative z-20 border-b border-border bg-background/90 backdrop-blur-md">
       <Container className="flex min-h-[76px] items-center justify-between gap-6">
-        <a
-          href="#top"
+        <Link
+          href="/#top"
           aria-label="NexCart home"
           className="inline-flex shrink-0 items-center gap-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand"
         >
@@ -30,7 +104,7 @@ export function SiteHeader() {
           <span className="text-xl font-semibold tracking-tight text-foreground">
             NexCart<span className="text-brand">.</span>
           </span>
-        </a>
+        </Link>
 
         <nav aria-label="Main navigation" className="hidden items-center gap-8 md:flex">
           {navigation.map((item) => (
@@ -42,12 +116,7 @@ export function SiteHeader() {
               {item.label}
             </a>
           ))}
-          <a
-            href="#catalogue"
-            className="rounded-xl bg-brand px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-          >
-            Coming soon
-          </a>
+          {renderAuthLinks()}
         </nav>
 
         <div className="md:hidden">
@@ -97,13 +166,7 @@ export function SiteHeader() {
                 {item.label}
               </a>
             ))}
-            <a
-              href="#catalogue"
-              onClick={() => setMenuOpen(false)}
-              className="mt-2 rounded-xl bg-brand px-4 py-3 text-center text-sm font-semibold text-white hover:bg-brand-dark"
-            >
-              Catalogue coming soon
-            </a>
+            <div className="mt-2 flex flex-col">{renderAuthLinks(true)}</div>
           </div>
         </nav>
       )}

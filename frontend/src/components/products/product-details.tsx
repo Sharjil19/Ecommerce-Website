@@ -1,0 +1,186 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { LoadingIndicator } from "@/components/ui/loading-indicator";
+import { ApiError } from "@/lib/api/client";
+import {
+  getProductApiErrorMessage,
+  getProductById,
+} from "@/lib/api/products";
+import { formatProductPrice } from "@/lib/format-product-price";
+import type { ProductResponse } from "@/types/product";
+
+type ProductDetailsState =
+  | { productId: string; status: "loading" }
+  | { productId: string; status: "loaded"; product: ProductResponse }
+  | { productId: string; status: "not-found" }
+  | { productId: string; status: "error"; message: string };
+
+function ProductNotFound() {
+  return (
+    <div className="grid gap-6">
+      <EmptyState
+        title="Product not found"
+        description="This product may no longer be available, or its link may be incorrect."
+      />
+      <Link
+        href="/products"
+        className="justify-self-start rounded-xl bg-brand px-5 py-3 text-sm font-semibold text-white transition hover:bg-brand-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+      >
+        Back to products
+      </Link>
+    </div>
+  );
+}
+
+export function ProductDetails({ productId }: { productId: string }) {
+  const parsedId = /^[1-9]\d*$/.test(productId) ? Number(productId) : NaN;
+  const isValidId = Number.isSafeInteger(parsedId) && parsedId > 0;
+  const [state, setState] = useState<ProductDetailsState>({
+    productId,
+    status: "loading",
+  });
+
+  useEffect(() => {
+    if (!isValidId) {
+      return;
+    }
+
+    const controller = new AbortController();
+
+    void getProductById(parsedId, controller.signal)
+      .then((product) => {
+        setState({ productId, status: "loaded", product });
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        if (error instanceof ApiError && error.status === 404) {
+          setState({ productId, status: "not-found" });
+          return;
+        }
+
+        setState({
+          productId,
+          status: "error",
+          message: getProductApiErrorMessage(error),
+        });
+      });
+
+    return () => controller.abort();
+  }, [isValidId, parsedId, productId]);
+
+  if (!isValidId) {
+    return <ProductNotFound />;
+  }
+
+  if (state.productId !== productId || state.status === "loading") {
+    return (
+      <div className="flex min-h-64 items-center justify-center">
+        <LoadingIndicator label="Loading product..." />
+      </div>
+    );
+  }
+
+  if (state.status === "not-found") {
+    return <ProductNotFound />;
+  }
+
+  if (state.status === "error") {
+    return (
+      <div className="grid gap-6">
+        <ErrorState title="Product could not be loaded" message={state.message} />
+        <Link
+          href="/products"
+          className="justify-self-start text-sm font-semibold text-brand hover:text-brand-dark"
+        >
+          Back to products
+        </Link>
+      </div>
+    );
+  }
+
+  const { product } = state;
+  const cartNoteId = `cart-note-${product.id}`;
+
+  return (
+    <div className="grid gap-8 lg:grid-cols-[minmax(0,1.1fr)_minmax(18rem,0.9fr)]">
+      <Card className="flex min-h-72 items-center justify-center overflow-hidden rounded-3xl bg-gradient-to-br from-soft via-white to-[#e0eee4] p-10">
+        <div
+          aria-hidden="true"
+          className="relative flex h-48 w-48 items-center justify-center rounded-full border-[24px] border-white/70 bg-[#dceee2]/70"
+        >
+          <svg
+            viewBox="0 0 64 64"
+            fill="none"
+            className="h-20 w-20 text-brand"
+            stroke="currentColor"
+            strokeWidth="1.7"
+          >
+            <path
+              d="m12 22 20-10 20 10v22L32 54 12 44V22Z"
+              strokeLinejoin="round"
+            />
+            <path d="m12 22 20 11 20-11M32 33v21" strokeLinejoin="round" />
+            <path d="m22 17 20 11" strokeLinecap="round" />
+          </svg>
+        </div>
+      </Card>
+
+      <div className="flex flex-col items-start">
+        <Link
+          href="/products"
+          className="text-sm font-semibold text-brand transition hover:text-brand-dark"
+        >
+          ← Back to products
+        </Link>
+        <p className="mt-8 text-sm font-semibold uppercase tracking-[0.15em] text-brand">
+          {product.category}
+        </p>
+        <h1 className="mt-3 text-3xl font-semibold leading-tight tracking-tight text-foreground sm:text-4xl">
+          {product.name}
+        </h1>
+        <p className="mt-5 text-2xl font-semibold text-foreground">
+          {formatProductPrice(product.price)}
+        </p>
+        <p
+          className={`mt-3 text-sm font-medium ${
+            product.stock > 0 ? "text-brand" : "text-muted"
+          }`}
+        >
+          {product.stock > 0
+            ? `In stock · ${product.stock} available`
+            : "Out of stock"}
+        </p>
+        {product.description?.trim() ? (
+          <p className="mt-6 whitespace-pre-line leading-7 text-muted">
+            {product.description}
+          </p>
+        ) : (
+          <p className="mt-6 leading-7 text-muted">
+            No description is available for this product.
+          </p>
+        )}
+        <div className="mt-8 w-full max-w-sm">
+          <Button
+            className="w-full"
+            disabled
+            aria-describedby={cartNoteId}
+          >
+            Add to cart · Coming soon
+          </Button>
+          <p id={cartNoteId} className="mt-2 text-center text-xs text-muted">
+            Cart integration is coming in the next update.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -9,7 +9,7 @@ import { Container } from "@/components/ui/container";
 
 const navigation = [
   { href: "/#top", label: "Home" },
-  { href: "/#catalogue", label: "Storefront" },
+  { href: "/products", label: "Products" },
   { href: "/#about", label: "About" },
 ];
 
@@ -108,13 +108,13 @@ export function SiteHeader() {
 
         <nav aria-label="Main navigation" className="hidden items-center gap-8 md:flex">
           {navigation.map((item) => (
-            <a
+            <Link
               key={item.href}
               href={item.href}
               className="text-sm font-medium text-muted transition hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand"
             >
               {item.label}
-            </a>
+            </Link>
           ))}
           {renderAuthLinks()}
         </nav>
@@ -157,14 +157,14 @@ export function SiteHeader() {
         >
           <div className="mx-auto flex max-w-7xl flex-col">
             {navigation.map((item) => (
-              <a
+              <Link
                 key={item.href}
                 href={item.href}
                 onClick={() => setMenuOpen(false)}
                 className="rounded-lg px-3 py-3 text-sm font-medium text-foreground hover:bg-soft focus-visible:outline-2 focus-visible:outline-brand"
               >
                 {item.label}
-              </a>
+              </Link>
             ))}
             <div className="mt-2 flex flex-col">{renderAuthLinks(true)}</div>
           </div>

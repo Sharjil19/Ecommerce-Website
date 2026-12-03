@@ -22,6 +22,7 @@ This document describes the FastAPI implementation currently registered by `back
 | Authentication | POST | `/auth/login` | Public |
 | Authentication | GET | `/auth/me` | Any active authenticated user |
 | Products | POST | `/products/` | Admin or approved vendor |
+| Products | GET | `/products` | Public |
 | Products | GET | `/products/my` | Admin or approved vendor |
 | Products | GET | `/products/{product_id}` | Public |
 | Products | PUT | `/products/{product_id}` | Admin or owning approved vendor |
@@ -165,6 +166,26 @@ Success `201 ProductResponse`, for example:
 
 Admin or approved vendor; no body. Returns `ProductResponse[]`. For a vendor, only that vendor's products are returned; for an admin, all products are returned.
 
+### `GET /products`
+
+Public; no authentication or request body is required. Returns all products as a `ProductResponse[]`. An empty catalog returns an empty array (`[]`).
+
+Each product contains `id`, `name`, `description`, `price`, `stock`, `category`, and nullable `vendor_id`. For example:
+
+```json
+[
+  {
+    "id": 41,
+    "name": "Canvas Tote",
+    "description": "Reusable cotton tote",
+    "price": 19.99,
+    "stock": 25,
+    "category": "Accessories",
+    "vendor_id": 7
+  }
+]
+```
+
 ### `GET /products/{product_id}`
 
 Public; no body. Returns one `ProductResponse`. Missing product: `404 {"detail":"Product not found"}`.
@@ -182,8 +203,6 @@ Admin or owning approved vendor. Success `200`:
 ```
 
 Update/delete missing product: `404 {"detail":"Product not found"}`. A vendor attempting to change another vendor's product receives `403 {"detail":"You can only update your own products"}` or `403 {"detail":"You can only delete your own products"}`. Customers and unapproved vendors cannot use the management endpoints.
-
-**Important:** There is no `GET /products` collection/list endpoint, public catalog listing, pagination, search, or filtering endpoint implemented. Frontend cannot build a browse catalog from the current product routes alone.
 
 ## Vendor profile and approval
 
@@ -457,17 +476,17 @@ The backend declares models in `backend/app/models.py`; `Base.metadata.create_al
 
 ## Frontend integration and deployment notes
 
-- **CORS:** No `CORSMiddleware` or `allow_origins` configuration was found in the backend. A browser frontend served from a different origin will need backend CORS configuration before direct cross-origin calls can work. Configure explicit trusted frontend origins in deployment; do not assume CORS is enabled.
-- **Base URL:** No backend URL or `NEXT_PUBLIC_*` API origin is configured in the inspected frontend. Set the API origin through frontend deployment configuration; the backend root does not supply a prefix.
-- **Current frontend:** The inspected Next.js page is the starter page; no API calls or API client conventions are implemented.
+- **CORS:** The backend allows these local frontend origins: `http://localhost:3000`, `http://127.0.0.1:3000`, `http://localhost:3001`, and `http://127.0.0.1:3001`. Configure the deployed frontend origin explicitly in `backend/app/main.py` for cross-origin browser requests from other origins. Credentials are not enabled for CORS.
+- **Base URL:** The frontend reads `NEXT_PUBLIC_API_BASE_URL` from `frontend/.env.local` through the centralized API client in `frontend/src/lib/api/client.ts`. Local development currently uses `http://127.0.0.1:8000`; configure an environment-specific API URL for each deployment environment.
+- **Current frontend:** Customer authentication and public product catalog/detail API integration are implemented.
 - **Token handling:** Send `Authorization: Bearer <access_token>` on protected calls. No refresh-token endpoint or logout/revocation endpoint is implemented. Handle `401` by clearing/renewing client state via sign-in; there is no refresh flow.
 - **Errors:** Parse FastAPI JSON `detail`; validation errors use the framework's `422` detail-array format. Role/access failures use `403`.
-- **Catalog limitation:** Only individual product lookup (`GET /products/{product_id}`) is public; no route returns the public product catalog. A frontend browsing experience needs that capability added to the backend before integration can be complete.
+- **Catalog:** The public product catalog is available through `GET /products`; individual product lookup is available through `GET /products/{product_id}`.
 - **Authentication details:** Registration creates customers/vendors only. Admin accounts must be provisioned outside the public API; `backend/create_admin.py` is an interactive setup script.
 - **Payment flow:** Create the NexCart order first, then request a Razorpay order, use the returned public key/order/amount with Razorpay Checkout, and submit all verification fields to `/payments/verify`. The server expects a captured INR payment with the exact order amount.
 - **Operational setup:** Backend requires database and JWT configuration at startup; Razorpay credentials are required for payment operations. Configure these only in the backend environment, never in frontend code. Values are intentionally omitted here.
-- **Not implemented in routes:** Public product listing/search/filtering, product image upload, categories APIs, vendor fulfillment/status mutation, guest-cart merging, saved addresses, order cancellation by customer, payment webhooks, and admin user/reporting APIs.
+- **Not implemented in routes:** Categories APIs, vendor fulfillment/status mutation, guest-cart merging, saved addresses, order cancellation by customer, payment webhooks, and admin user/reporting APIs.
 
 ## Integration readiness
 
-The frontend can integrate the implemented authentication, individual product lookup and management, vendor profiles/approval, customer cart and order operations, admin vendor/order management, and Razorpay flow once backend origin and CORS are addressed. It cannot safely deliver a complete customer catalog or depend on webhook-confirmed payment state yet. Confirm deployment CORS, endpoint origin, and the missing catalog/payment-webhook requirements with the backend owner before production integration.
+The frontend can integrate the implemented authentication, public product catalog and individual product lookup, product management, vendor profiles/approval, customer cart and order operations, admin vendor/order management, and Razorpay flow. Configure the backend origin and the deployed frontend's CORS origin for production. Payment state still depends on client-driven verification; no webhook route is implemented.

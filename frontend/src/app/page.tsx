@@ -2,6 +2,8 @@ import { Container } from "@/components/ui/container";
 import { Card } from "@/components/ui/card";
 import { SiteFooter } from "@/components/layout/site-footer";
 import { SiteHeader } from "@/components/layout/site-header";
+import Link from "next/link";
+import { ProductCatalog } from "@/components/products/product-catalog";
 
 function NexCartMark({ className = "" }: { className?: string }) {
   return (
@@ -114,50 +116,27 @@ export default function Home() {
                   The storefront
                 </p>
                 <h2 className="mt-3 text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
-                  The catalogue is on its way
+                  Explore the catalogue
                 </h2>
               </div>
               <p className="max-w-md leading-7 text-muted">
-                We&apos;re preparing the foundations before opening the shelves.
+                Discover products available from NexCart sellers.
               </p>
             </div>
 
-            <Card className="flex flex-col items-start gap-6 border-dashed bg-white/70 p-7 sm:flex-row sm:items-center sm:p-10">
-              <span
-                aria-hidden="true"
-                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-soft text-brand"
+            <ProductCatalog limit={4} />
+
+            <div className="mt-8 flex justify-center">
+              <Link
+                href="/products"
+                className="inline-flex min-h-11 items-center justify-center rounded-xl border border-border bg-surface px-5 py-3 text-sm font-semibold text-foreground transition hover:bg-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
               >
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  className="h-7 w-7"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                >
-                  <path
-                    d="M4 7.5h16M6.5 4h11A1.5 1.5 0 0 1 19 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.5v-13A1.5 1.5 0 0 1 6.5 4Z"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M9 12h6m-6 3.5h4"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </span>
-              <div>
-                <h3 className="text-lg font-semibold text-foreground">
-                  Product catalogue integration will be added when available
-                </h3>
-                <p className="mt-2 max-w-3xl leading-7 text-muted">
-                  The current backend does not provide a public product-listing
-                  endpoint. This storefront intentionally shows no sample
-                  products; catalogue content can be connected when the
-                  backend supports public listing.
-                </p>
-              </div>
-            </Card>
+                View all products
+                <span aria-hidden="true" className="ml-2">
+                  →
+                </span>
+              </Link>
+            </div>
           </Container>
         </section>
 

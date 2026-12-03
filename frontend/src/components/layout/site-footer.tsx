@@ -3,7 +3,7 @@ import { Container } from "@/components/ui/container";
 
 const footerLinks = [
   { href: "/#top", label: "Home" },
-  { href: "/#catalogue", label: "Storefront" },
+  { href: "/products", label: "Products" },
   { href: "/#about", label: "About NexCart" },
 ];
 

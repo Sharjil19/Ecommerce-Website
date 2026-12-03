@@ -391,7 +391,7 @@ Allowed values: `"processing"`, `"shipped"`, `"delivered"`, `"cancelled"`. Retur
 
 ## Razorpay payments
 
-Both routes require the customer role and restrict lookup to the caller's order. Razorpay server credentials are read from backend environment configuration and are not part of frontend requests. The key ID is intentionally returned for checkout initialization; the secret key must remain server-side.
+Both routes require the customer role and restrict lookup to the caller's order. During development and testing, use Razorpay **TEST MODE credentials only**. Razorpay credentials are read from backend environment configuration and are not part of frontend requests. The key ID is intentionally returned for checkout initialization; the Key Secret must remain backend-only and must never be sent to the frontend.
 
 ### `POST /payments/orders/{order_id}`
 
@@ -409,7 +409,7 @@ Success `200 PaymentOrderResponse`:
 }
 ```
 
-Errors: missing/other customer's order `404 {"detail":"Order not found"}`; already paid or non-positive amount `400`; missing Razorpay configuration `500`; Razorpay order creation failure `502 {"detail":"Unable to create Razorpay order"}`. The key ID is publishable checkout configuration, not the secret.
+Errors: missing/other customer's order `404 {"detail":"Order not found"}`; cancelled order `409 {"detail":"Cancelled orders cannot be paid"}`; already paid or non-positive amount `400`; missing Razorpay configuration `500`; Razorpay order creation failure `502 {"detail":"Unable to create Razorpay order"}`. The key ID is publishable checkout configuration, not the secret.
 
 ### `POST /payments/verify`
 
@@ -436,9 +436,11 @@ Success `200 PaymentVerificationResponse`:
 }
 ```
 
-Errors: order not found `404`; already paid, failed signature, wrong order/amount/currency `400`; payment not captured `409`; Razorpay fetch failure `502`; missing Razorpay configuration `500`.
+Errors: order not found `404`; cancelled order `409 {"detail":"Cancelled orders cannot be paid"}`; already paid, failed signature, wrong order/amount/currency `400`; payment not captured `409 {"detail":"Payment is verified but not captured yet"}`; Razorpay fetch failure `502`; missing Razorpay configuration `500`.
 
-**Not implemented/verified:** No Razorpay webhook route is registered. Payment state changes only through this client-driven verification endpoint; do not treat the browser callback alone as proof of payment.
+**Known limitation:** The order-cancellation workflow is not synchronized with payment processing. A cancellation can race with a Razorpay Checkout already in progress; the cancelled-order checks reject orders that are already cancelled when the payment route checks them, but this is not production-ready race protection.
+
+**Not implemented:** No Razorpay webhook, idempotency, or concurrency protection is implemented. Payment state changes only through this client-driven verification endpoint; do not treat the browser callback alone as proof of payment.
 
 ## Admin vendor management
 

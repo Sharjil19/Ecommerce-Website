@@ -20,3 +20,8 @@ export const ORDER_ENDPOINTS = {
   mine: "/orders/my",
   byId: (orderId: number) => `/orders/${orderId}`,
 } as const;
+
+export const PAYMENT_ENDPOINTS = {
+  createOrder: (orderId: number) => `/payments/orders/${orderId}`,
+  verify: "/payments/verify",
+} as const;

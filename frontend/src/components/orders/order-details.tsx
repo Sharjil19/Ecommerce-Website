@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useOrderSession } from "@/components/orders/order-session-provider";
 import { OrderSummary } from "@/components/orders/order-summary";
+import { PayNowButton } from "@/components/orders/pay-now-button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
@@ -64,6 +65,52 @@ export function OrderDetails({ orderId }: { orderId: string }) {
     customerId: null,
     status: "loading",
   });
+  const [paymentConfirmedOrderId, setPaymentConfirmedOrderId] = useState<
+    number | null
+  >(null);
+  const orderRequestSequence = useRef(0);
+
+  const markPaymentConfirmed = useCallback(() => {
+    if (parsedId !== null) {
+      setPaymentConfirmedOrderId(parsedId);
+    }
+  }, [parsedId]);
+
+  const refreshOrder = useCallback(async () => {
+    if (
+      authStatus !== "authenticated" ||
+      user?.role !== "customer" ||
+      !accessToken ||
+      parsedId === null
+    ) {
+      throw new Error("An authenticated customer session is required.");
+    }
+
+    const customerId = user.id;
+    const requestSequence = ++orderRequestSequence.current;
+    const refreshedOrder = await getOrderById(accessToken, parsedId);
+
+    if (refreshedOrder.user_id !== customerId) {
+      throw new Error("The returned order does not belong to this customer.");
+    }
+    if (requestSequence !== orderRequestSequence.current) {
+      throw new Error("The order status refresh was superseded.");
+    }
+
+    setState({
+      orderId,
+      customerId,
+      status: "loaded",
+      order: refreshedOrder,
+    });
+    return refreshedOrder;
+  }, [
+    accessToken,
+    authStatus,
+    orderId,
+    parsedId,
+    user,
+  ]);
 
   useEffect(() => {
     if (!isValidOrderId(orderId) || parsedId === null) {
@@ -90,10 +137,11 @@ export function OrderDetails({ orderId }: { orderId: string }) {
 
     const controller = new AbortController();
     const requestCustomerId = user.id;
+    const requestSequence = ++orderRequestSequence.current;
     let active = true;
     void getOrderById(accessToken, parsedId, controller.signal)
       .then((order) => {
-        if (active) {
+        if (active && requestSequence === orderRequestSequence.current) {
           setState({
             orderId,
             customerId: requestCustomerId,
@@ -103,7 +151,11 @@ export function OrderDetails({ orderId }: { orderId: string }) {
         }
       })
       .catch((error: unknown) => {
-        if (!active || controller.signal.aborted) {
+        if (
+          !active ||
+          controller.signal.aborted ||
+          requestSequence !== orderRequestSequence.current
+        ) {
           return;
         }
         if (error instanceof ApiError && error.status === 404) {
@@ -233,6 +285,17 @@ export function OrderDetails({ orderId }: { orderId: string }) {
   } else if (displayOrder) {
     content = (
       <div className="grid gap-6">
+        {paymentConfirmedOrderId === displayOrder.id &&
+        authStatus === "authenticated" &&
+        user?.role === "customer" &&
+        user.id === displayOrder.user_id ? (
+          <p
+            role="status"
+            className="rounded-xl border border-brand/20 bg-soft px-4 py-3 text-sm leading-6 text-foreground"
+          >
+            Payment was confirmed by NexCart.
+          </p>
+        ) : null}
         {(!stateMatchesCurrentCustomer || state.status === "loading") &&
         !displayNotice ? (
           <p role="status" className="text-sm text-muted">
@@ -272,6 +335,18 @@ export function OrderDetails({ orderId }: { orderId: string }) {
               Continue shopping
             </Link>
           </div>
+          {authStatus === "authenticated" &&
+          user?.role === "customer" &&
+          user.is_active &&
+          displayOrder.user_id === user.id &&
+          displayOrder.payment_status === "pending" &&
+          displayOrder.status !== "cancelled" ? (
+            <PayNowButton
+              order={displayOrder}
+              onRefreshOrder={refreshOrder}
+              onPaymentConfirmed={markPaymentConfirmed}
+            />
+          ) : null}
         </OrderSummary>
         {authStatus !== "authenticated" ? (
           <Link

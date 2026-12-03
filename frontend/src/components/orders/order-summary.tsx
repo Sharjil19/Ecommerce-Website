@@ -69,13 +69,12 @@ export function OrderSummary({
         ) : null}
       </dl>
 
-      {order.payment_status === "pending" ? (
+      {order.payment_status === "pending" && order.status !== "cancelled" ? (
         <p
           role="status"
           className="rounded-xl bg-soft px-4 py-3 text-sm leading-6 text-foreground"
         >
-          Payment is pending. Payment setup is handled separately from this
-          checkout.
+          Payment is pending.
         </p>
       ) : null}
 

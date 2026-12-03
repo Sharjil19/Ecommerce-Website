@@ -44,6 +44,12 @@ def create_payment_order(
             detail="Order not found"
         )
 
+    if order.status == "cancelled":
+        raise HTTPException(
+            status_code=409,
+            detail="Cancelled orders cannot be paid"
+        )
+
     # 2. Prevent duplicate payment for an already paid order
     if order.payment_status == "paid":
         raise HTTPException(
@@ -127,6 +133,12 @@ def verify_payment(
         raise HTTPException(
             status_code=404,
             detail="Order not found"
+        )
+
+    if order.status == "cancelled":
+        raise HTTPException(
+            status_code=409,
+            detail="Cancelled orders cannot be paid"
         )
 
     if order.payment_status == "paid":

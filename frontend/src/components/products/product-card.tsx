@@ -1,12 +1,10 @@
 import Link from "next/link";
-import { Button } from "@/components/ui/button";
+import { AddToCartButton } from "@/components/cart/add-to-cart-button";
 import { Card } from "@/components/ui/card";
 import { formatProductPrice } from "@/lib/format-product-price";
 import type { ProductResponse } from "@/types/product";
 
 export function ProductCard({ product }: { product: ProductResponse }) {
-  const cartNoteId = `cart-note-${product.id}`;
-
   return (
     <Card className="flex h-full flex-col overflow-hidden rounded-2xl">
       <Link
@@ -66,16 +64,13 @@ export function ProductCard({ product }: { product: ProductResponse }) {
       </Link>
 
       <div className="px-5 pb-5">
-        <Button
+        <AddToCartButton
           className="w-full"
-          disabled
-          aria-describedby={cartNoteId}
-        >
-          Add to cart · Coming soon
-        </Button>
-        <p id={cartNoteId} className="mt-2 text-center text-xs text-muted">
-          Cart integration is coming in the next update.
-        </p>
+          productId={product.id}
+          productName={product.name}
+          quantity={1}
+          stock={product.stock}
+        />
       </div>
     </Card>
   );

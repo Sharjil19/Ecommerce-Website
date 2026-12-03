@@ -8,3 +8,9 @@ export const PRODUCT_ENDPOINTS = {
   list: "/products",
   byId: (productId: number) => `/products/${productId}`,
 } as const;
+
+export const CART_ENDPOINTS = {
+  current: "/cart/",
+  items: "/cart/items",
+  itemById: (itemId: number) => `/cart/items/${itemId}`,
+} as const;

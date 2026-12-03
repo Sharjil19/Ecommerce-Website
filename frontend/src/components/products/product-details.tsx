@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { AddToCartButton } from "@/components/cart/add-to-cart-button";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -41,6 +42,10 @@ function ProductNotFound() {
 export function ProductDetails({ productId }: { productId: string }) {
   const parsedId = /^[1-9]\d*$/.test(productId) ? Number(productId) : NaN;
   const isValidId = Number.isSafeInteger(parsedId) && parsedId > 0;
+  const [quantitySelection, setQuantitySelection] = useState({
+    productId,
+    quantity: 1,
+  });
   const [state, setState] = useState<ProductDetailsState>({
     productId,
     status: "loading",
@@ -108,7 +113,10 @@ export function ProductDetails({ productId }: { productId: string }) {
   }
 
   const { product } = state;
-  const cartNoteId = `cart-note-${product.id}`;
+  const selectedQuantity =
+    quantitySelection.productId === productId
+      ? quantitySelection.quantity
+      : 1;
 
   return (
     <div className="grid gap-8 lg:grid-cols-[minmax(0,1.1fr)_minmax(18rem,0.9fr)]">
@@ -168,17 +176,51 @@ export function ProductDetails({ productId }: { productId: string }) {
             No description is available for this product.
           </p>
         )}
-        <div className="mt-8 w-full max-w-sm">
-          <Button
-            className="w-full"
-            disabled
-            aria-describedby={cartNoteId}
+        {product.stock > 0 ? (
+          <div
+            role="group"
+            aria-label="Select quantity"
+            className="mt-6 inline-flex items-center gap-3"
           >
-            Add to cart · Coming soon
-          </Button>
-          <p id={cartNoteId} className="mt-2 text-center text-xs text-muted">
-            Cart integration is coming in the next update.
-          </p>
+            <Button
+              aria-label="Decrease quantity"
+              disabled={selectedQuantity <= 1}
+              onClick={() =>
+                setQuantitySelection({
+                  productId,
+                  quantity: selectedQuantity - 1,
+                })
+              }
+              variant="outline"
+            >
+              −
+            </Button>
+            <output aria-live="polite" className="min-w-8 text-center font-semibold">
+              {selectedQuantity}
+            </output>
+            <Button
+              aria-label="Increase quantity"
+              disabled={selectedQuantity >= product.stock}
+              onClick={() =>
+                setQuantitySelection({
+                  productId,
+                  quantity: selectedQuantity + 1,
+                })
+              }
+              variant="outline"
+            >
+              +
+            </Button>
+          </div>
+        ) : null}
+        <div className="mt-8 w-full max-w-sm">
+          <AddToCartButton
+            className="w-full"
+            productId={product.id}
+            productName={product.name}
+            quantity={selectedQuantity}
+            stock={product.stock}
+          />
         </div>
       </div>
     </div>

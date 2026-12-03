@@ -4,12 +4,14 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth/auth-provider";
+import { useCart } from "@/components/cart/cart-provider";
 import { Button } from "@/components/ui/button";
 import { Container } from "@/components/ui/container";
 
 const navigation = [
   { href: "/#top", label: "Home" },
   { href: "/products", label: "Products" },
+  { href: "/cart", label: "Shopping cart" },
   { href: "/#about", label: "About" },
 ];
 
@@ -17,6 +19,9 @@ export function SiteHeader() {
   const [menuOpen, setMenuOpen] = useState(false);
   const router = useRouter();
   const { signOut, status, user } = useAuth();
+  const { itemCount, status: cartStatus } = useCart();
+  const visibleCartCount =
+    cartStatus === "loaded" && itemCount > 0 ? itemCount : null;
 
   function handleSignOut() {
     signOut();
@@ -111,9 +116,22 @@ export function SiteHeader() {
             <Link
               key={item.href}
               href={item.href}
+              aria-label={
+                item.href === "/cart" && visibleCartCount !== null
+                  ? `Shopping cart, ${visibleCartCount} items`
+                  : item.label
+              }
               className="text-sm font-medium text-muted transition hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand"
             >
               {item.label}
+              {item.href === "/cart" && visibleCartCount !== null ? (
+                <span
+                  aria-hidden="true"
+                  className="ml-1 inline-flex min-w-5 items-center justify-center rounded-full bg-soft px-1.5 py-0.5 text-xs font-semibold text-brand"
+                >
+                  {visibleCartCount}
+                </span>
+              ) : null}
             </Link>
           ))}
           {renderAuthLinks()}
@@ -161,9 +179,22 @@ export function SiteHeader() {
                 key={item.href}
                 href={item.href}
                 onClick={() => setMenuOpen(false)}
+                aria-label={
+                  item.href === "/cart" && visibleCartCount !== null
+                    ? `Shopping cart, ${visibleCartCount} items`
+                    : item.label
+                }
                 className="rounded-lg px-3 py-3 text-sm font-medium text-foreground hover:bg-soft focus-visible:outline-2 focus-visible:outline-brand"
               >
                 {item.label}
+                {item.href === "/cart" && visibleCartCount !== null ? (
+                  <span
+                    aria-hidden="true"
+                    className="ml-2 inline-flex min-w-5 items-center justify-center rounded-full bg-soft px-1.5 py-0.5 text-xs font-semibold text-brand"
+                  >
+                    {visibleCartCount}
+                  </span>
+                ) : null}
               </Link>
             ))}
             <div className="mt-2 flex flex-col">{renderAuthLinks(true)}</div>

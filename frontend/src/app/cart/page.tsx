@@ -363,6 +363,14 @@ export default function CartPage() {
           >
             Clear cart
           </Button>
+          {hasCartItems && !isMutating ? (
+            <Link
+              href="/checkout"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-brand px-5 py-3 text-sm font-semibold text-white transition hover:bg-brand-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+            >
+              Checkout
+            </Link>
+          ) : null}
           <Link
             href="/products"
             className="text-center text-sm font-semibold text-brand hover:text-brand-dark"

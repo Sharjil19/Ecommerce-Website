@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { AuthProvider } from "@/components/auth/auth-provider";
 import { CartProvider } from "@/components/cart/cart-provider";
+import { OrderSessionProvider } from "@/components/orders/order-session-provider";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -28,7 +29,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="flex min-h-full flex-col">
         <AuthProvider>
-          <CartProvider>{children}</CartProvider>
+          <OrderSessionProvider>
+            <CartProvider>{children}</CartProvider>
+          </OrderSessionProvider>
         </AuthProvider>
       </body>
     </html>

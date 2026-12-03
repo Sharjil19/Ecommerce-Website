@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useCart } from "@/components/cart/cart-provider";
+import { useOrderSession } from "@/components/orders/order-session-provider";
 import { Button } from "@/components/ui/button";
 import { Container } from "@/components/ui/container";
 
@@ -20,10 +21,12 @@ export function SiteHeader() {
   const router = useRouter();
   const { signOut, status, user } = useAuth();
   const { itemCount, status: cartStatus } = useCart();
+  const { clearRecentOrder } = useOrderSession();
   const visibleCartCount =
     cartStatus === "loaded" && itemCount > 0 ? itemCount : null;
 
   function handleSignOut() {
+    clearRecentOrder();
     signOut();
     setMenuOpen(false);
     router.push("/");
@@ -42,6 +45,17 @@ export function SiteHeader() {
     if (status === "authenticated" && user?.role === "customer") {
       return (
         <>
+          <Link
+            href="/orders"
+            onClick={() => setMenuOpen(false)}
+            className={
+              mobile
+                ? "rounded-lg px-3 py-3 text-sm font-medium text-foreground hover:bg-soft"
+                : "text-sm font-semibold text-foreground transition hover:text-brand"
+            }
+          >
+            My Orders
+          </Link>
           <Link
             href="/account"
             onClick={() => setMenuOpen(false)}

@@ -14,3 +14,9 @@ export const CART_ENDPOINTS = {
   items: "/cart/items",
   itemById: (itemId: number) => `/cart/items/${itemId}`,
 } as const;
+
+export const ORDER_ENDPOINTS = {
+  create: "/orders/",
+  mine: "/orders/my",
+  byId: (orderId: number) => `/orders/${orderId}`,
+} as const;

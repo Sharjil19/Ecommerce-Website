@@ -6,6 +6,7 @@ import { useEffect } from "react";
 import { SiteFooter } from "@/components/layout/site-footer";
 import { SiteHeader } from "@/components/layout/site-header";
 import { useAuth } from "@/components/auth/auth-provider";
+import { useOrderSession } from "@/components/orders/order-session-provider";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Container } from "@/components/ui/container";
@@ -15,6 +16,7 @@ import { LoadingIndicator } from "@/components/ui/loading-indicator";
 export default function AccountPage() {
   const router = useRouter();
   const { sessionMessage, signOut, status, user } = useAuth();
+  const { clearRecentOrder } = useOrderSession();
 
   useEffect(() => {
     if (status === "unauthenticated") {
@@ -23,6 +25,7 @@ export default function AccountPage() {
   }, [router, status]);
 
   function handleSignOut() {
+    clearRecentOrder();
     signOut();
     router.replace("/");
   }

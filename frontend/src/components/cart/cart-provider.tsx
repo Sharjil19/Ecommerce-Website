@@ -34,12 +34,19 @@ export type CartContextStatus =
   | "unauthenticated"
   | "auth-error";
 
+export interface CartNotice {
+  kind: "success" | "warning";
+  message: string;
+}
+
 interface CartContextValue {
   cart: CartResponse | null;
   status: CartContextStatus;
   error: string | null;
   itemCount: number;
   isMutating: boolean;
+  cartNotice: CartNotice | null;
+  setCartNotice: (notice: CartNotice | null) => void;
   refreshCart: () => Promise<CartResponse>;
   addItem: (productId: number, quantity: number) => Promise<CartResponse>;
   updateItem: (itemId: number, quantity: number) => Promise<CartResponse>;
@@ -70,6 +77,7 @@ function CartSession({
     status: "loading",
   });
   const [isMutating, setIsMutating] = useState(false);
+  const [cartNotice, setCartNotice] = useState<CartNotice | null>(null);
   const loadControllerRef = useRef<AbortController | null>(null);
   const mutationControllerRef = useRef<AbortController | null>(null);
   const loadSequenceRef = useRef(0);
@@ -267,6 +275,8 @@ function CartSession({
       error,
       itemCount,
       isMutating,
+      cartNotice,
+      setCartNotice,
       refreshCart,
       addItem,
       updateItem,
@@ -280,6 +290,8 @@ function CartSession({
       error,
       isMutating,
       itemCount,
+      cartNotice,
+      setCartNotice,
       refreshCart,
       removeItem,
       status,

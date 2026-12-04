@@ -32,11 +32,12 @@ def create_payment_order(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_customer)
 ):
-    # 1. Find the customer's own order
+    # Keep the order locked through provider-order creation so cancellation
+    # cannot commit between the eligibility check and storing its provider ID.
     order = db.query(Order).filter(
         Order.id == order_id,
         Order.user_id == current_user.id
-    ).first()
+    ).with_for_update().populate_existing().first()
 
     if not order:
         raise HTTPException(
@@ -44,20 +45,25 @@ def create_payment_order(
             detail="Order not found"
         )
 
-    if order.status == "cancelled":
+    if order.status != "pending":
         raise HTTPException(
             status_code=409,
-            detail="Cancelled orders cannot be paid"
+            detail="Only pending orders can be paid"
         )
 
-    # 2. Prevent duplicate payment for an already paid order
     if order.payment_status == "paid":
         raise HTTPException(
             status_code=400,
             detail="This order is already paid"
         )
 
-    # 3. Convert rupees to paise
+    if order.payment_status != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail="Only orders with pending payment status can be paid"
+        )
+
+    # Convert rupees to paise
     amount_in_paise = int(
         Decimal(str(order.total_amount)) * 100
     )
@@ -68,20 +74,23 @@ def create_payment_order(
             detail="Invalid order amount"
         )
 
-    # 4. Initialize Razorpay
-    client = get_razorpay_client()
+    key_id = get_razorpay_key_id()
 
-    # 5. Reuse an existing Razorpay order if already created
+    # Reuse an existing Razorpay order if already created
     if order.razorpay_order_id:
+        db.commit()
         return PaymentOrderResponse(
             order_id=order.id,
             razorpay_order_id=order.razorpay_order_id,
-            razorpay_key_id=get_razorpay_key_id(),
+            razorpay_key_id=key_id,
             amount=amount_in_paise,
             currency="INR"
         )
 
-    # 6. Create a Razorpay order
+    client = get_razorpay_client()
+
+    # Create the provider order while holding the row lock. If cancellation
+    # commits first, the rechecked status above rejects this operation.
     try:
         razorpay_order = client.order.create(
             data={
@@ -107,7 +116,7 @@ def create_payment_order(
     return PaymentOrderResponse(
         order_id=order.id,
         razorpay_order_id=order.razorpay_order_id,
-        razorpay_key_id=get_razorpay_key_id(),
+        razorpay_key_id=key_id,
         amount=amount_in_paise,
         currency="INR"
     )
@@ -122,7 +131,8 @@ def verify_payment(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_customer)
 ):
-    # 1. Find the order belonging to this customer
+    # 1. Locate the order before making provider calls; no lock is held during
+    # signature verification or the network request.
     order = db.query(Order).filter(
         Order.razorpay_order_id
         == payment_data.razorpay_order_id,
@@ -135,10 +145,10 @@ def verify_payment(
             detail="Order not found"
         )
 
-    if order.status == "cancelled":
+    if order.status != "pending":
         raise HTTPException(
             status_code=409,
-            detail="Cancelled orders cannot be paid"
+            detail="Only pending orders can be paid"
         )
 
     if order.payment_status == "paid":
@@ -146,6 +156,15 @@ def verify_payment(
             status_code=400,
             detail="Order is already paid"
         )
+
+    if order.payment_status != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail="Only orders with pending payment status can be paid"
+        )
+
+    order_id = order.id
+    db.rollback()
 
     client = get_razorpay_client()
 
@@ -181,20 +200,10 @@ def verify_payment(
         )
 
     # 4. Verify payment is linked to the correct Razorpay order
-    if payment.get("order_id") != order.razorpay_order_id:
+    if payment.get("order_id") != payment_data.razorpay_order_id:
         raise HTTPException(
             status_code=400,
             detail="Payment does not belong to this order"
-        )
-
-    expected_amount = int(
-        Decimal(str(order.total_amount)) * 100
-    )
-
-    if payment.get("amount") != expected_amount:
-        raise HTTPException(
-            status_code=400,
-            detail="Payment amount does not match order amount"
         )
 
     if payment.get("currency") != "INR":
@@ -210,14 +219,58 @@ def verify_payment(
             detail="Payment is verified but not captured yet"
         )
 
-    # 6. Update local order
+    # 6. Reacquire the order lock after external calls and recheck all mutable
+    # local state before marking this payment as paid.
+    order = db.query(Order).filter(
+        Order.id == order_id,
+        Order.user_id == current_user.id
+    ).with_for_update().populate_existing().first()
+
+    if not order or order.razorpay_order_id != payment_data.razorpay_order_id:
+        raise HTTPException(
+            status_code=404,
+            detail="Order not found"
+        )
+
+    if order.status != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail="Only pending orders can be paid"
+        )
+
+    if order.payment_status == "paid":
+        raise HTTPException(
+            status_code=400,
+            detail="Order is already paid"
+        )
+
+    if order.payment_status != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail="Only orders with pending payment status can be paid"
+        )
+
+    expected_amount = int(
+        Decimal(str(order.total_amount)) * 100
+    )
+
+    if payment.get("amount") != expected_amount:
+        raise HTTPException(
+            status_code=400,
+            detail="Payment amount does not match order amount"
+        )
+
     order.payment_status = "paid"
     order.razorpay_payment_id = (
         payment_data.razorpay_payment_id
     )
 
-    db.commit()
-    db.refresh(order)
+    try:
+        db.commit()
+        db.refresh(order)
+    except Exception:
+        db.rollback()
+        raise
 
     return PaymentVerificationResponse(
         order_id=order.id,

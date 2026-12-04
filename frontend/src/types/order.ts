@@ -25,6 +25,7 @@ export interface OrderResponse {
   total_amount: string;
   status: string;
   payment_status: string;
+  customer_can_cancel: boolean;
   created_at: string;
   items: OrderItemResponse[];
 }

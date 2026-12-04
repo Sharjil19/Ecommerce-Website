@@ -168,6 +168,7 @@ class OrderResponse(BaseModel):
     total_amount: Decimal
     status: str
     payment_status: str
+    customer_can_cancel: bool
     created_at: datetime
     items: list[OrderItemResponse]
 

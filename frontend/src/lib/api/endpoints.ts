@@ -4,6 +4,11 @@ export const AUTH_ENDPOINTS = {
   me: "/auth/me",
 } as const;
 
+export const VENDOR_ENDPOINTS = {
+  profile: "/vendors/profile",
+  myProfile: "/vendors/profile/me",
+} as const;
+
 export const PRODUCT_ENDPOINTS = {
   list: "/products",
   byId: (productId: number) => `/products/${productId}`,
@@ -19,6 +24,7 @@ export const ORDER_ENDPOINTS = {
   create: "/orders/",
   mine: "/orders/my",
   byId: (orderId: number) => `/orders/${orderId}`,
+  cancel: (orderId: number) => `/orders/${orderId}/cancel`,
 } as const;
 
 export const PAYMENT_ENDPOINTS = {

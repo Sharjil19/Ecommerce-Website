@@ -9,7 +9,11 @@ import { Input } from "@/components/ui/input";
 import { apiClient } from "@/lib/api/client";
 import { AUTH_ENDPOINTS } from "@/lib/api/endpoints";
 import { getAuthErrorMessage } from "@/lib/auth/messages";
-import type { UserRegister, UserResponse } from "@/types/auth";
+import type {
+  RegistrationRole,
+  UserRegister,
+  UserResponse,
+} from "@/types/auth";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -21,10 +25,12 @@ export default function RegisterPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [role, setRole] = useState<RegistrationRole>("customer");
   const [fieldErrors, setFieldErrors] = useState<RegistrationErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [registered, setRegistered] = useState(false);
+  const [registeredRole, setRegisteredRole] =
+    useState<RegistrationRole | null>(null);
   const submissionInFlight = useRef(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -69,7 +75,7 @@ export default function RegisterPage() {
       full_name: trimmedName,
       email: trimmedEmail,
       password,
-      role: "customer",
+      role,
     };
 
     try {
@@ -78,13 +84,19 @@ export default function RegisterPage() {
         requestBody,
       );
 
-      if (!response || response.role !== "customer") {
+      if (!response || response.role !== role) {
         throw new Error(
-          "The backend did not confirm the customer registration. Please try again.",
+          "The backend did not confirm the selected account registration. Please try again.",
         );
       }
 
-      setRegistered(true);
+      if (role === "vendor" && response.vendor_status !== "pending") {
+        throw new Error(
+          "The backend did not confirm that your vendor application is pending.",
+        );
+      }
+
+      setRegisteredRole(role);
       setPassword("");
       setConfirmPassword("");
     } catch (error) {
@@ -100,16 +112,27 @@ export default function RegisterPage() {
     }
   }
 
-  if (registered) {
+  if (registeredRole) {
+    const isVendor = registeredRole === "vendor";
     return (
       <AuthPageShell
-        eyebrow="Registration complete"
-        title="Your customer account is ready."
-        description="Registration does not sign you in automatically. Sign in to continue to your account."
+        eyebrow={isVendor ? "Vendor application received" : "Registration complete"}
+        title={
+          isVendor
+            ? "Your vendor account is pending approval."
+            : "Your customer account is ready."
+        }
+        description={
+          isVendor
+            ? "Sign in to complete your vendor profile while the admin review is pending."
+            : "Registration does not sign you in automatically. Sign in to continue."
+        }
       >
         <div className="rounded-2xl border border-[#cfe6d7] bg-soft p-5">
           <p className="font-medium text-brand-dark">
-            Your account was created successfully.
+            {isVendor
+              ? "Your vendor account was created and is awaiting admin approval."
+              : "Your customer account was created successfully."}
           </p>
         </div>
         <Link
@@ -124,12 +147,40 @@ export default function RegisterPage() {
 
   return (
     <AuthPageShell
-      eyebrow="Create a customer account"
+      eyebrow="Create an account"
       title="Join NexCart."
-      description="Create your customer account to get started."
+      description="Choose a customer or vendor account type to get started."
     >
       <form className="grid gap-5" noValidate onSubmit={handleSubmit}>
         {formError && <ErrorState title="Registration unsuccessful" message={formError} />}
+
+        <fieldset className="grid gap-3">
+          <legend className="text-sm font-medium text-foreground">
+            Account type
+          </legend>
+          <label className="flex min-h-11 items-center gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-sm text-foreground">
+            <input
+              checked={role === "customer"}
+              disabled={isSubmitting}
+              name="registration-role"
+              onChange={() => setRole("customer")}
+              type="radio"
+              value="customer"
+            />
+            Customer
+          </label>
+          <label className="flex min-h-11 items-center gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-sm text-foreground">
+            <input
+              checked={role === "vendor"}
+              disabled={isSubmitting}
+              name="registration-role"
+              onChange={() => setRole("vendor")}
+              type="radio"
+              value="vendor"
+            />
+            Vendor
+          </label>
+        </fieldset>
 
         <Input
           autoComplete="name"
@@ -175,7 +226,11 @@ export default function RegisterPage() {
         </p>
 
         <Button className="w-full" disabled={isSubmitting} type="submit">
-          {isSubmitting ? "Creating account…" : "Create customer account"}
+          {isSubmitting
+            ? "Creating account…"
+            : role === "vendor"
+              ? "Create vendor account"
+              : "Create customer account"}
         </Button>
 
         <p className="text-center text-sm text-muted">

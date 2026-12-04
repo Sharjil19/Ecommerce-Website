@@ -32,6 +32,8 @@ export default function CartPage() {
     status: cartStatus,
     error: cartError,
     isMutating,
+    cartNotice,
+    setCartNotice,
     refreshCart,
     updateItem,
     removeItem,
@@ -117,6 +119,15 @@ export default function CartPage() {
     } catch (error) {
       setActionError(getCartApiErrorMessage(error));
     }
+  }
+
+  async function handleDecrease(item: CartItemResponse) {
+    if (item.quantity === 1) {
+      await handleRemove(item);
+      return;
+    }
+
+    await handleQuantityChange(item, item.quantity - 1);
   }
 
   async function handleRemove(item: CartItemResponse) {
@@ -286,10 +297,8 @@ export default function CartPage() {
                   >
                     <Button
                       aria-label={`Decrease ${item.product_name} quantity`}
-                      disabled={isMutating || item.quantity <= 1}
-                      onClick={() =>
-                        void handleQuantityChange(item, item.quantity - 1)
-                      }
+                      disabled={isMutating}
+                      onClick={() => void handleDecrease(item)}
                       variant="outline"
                     >
                       −
@@ -398,6 +407,26 @@ export default function CartPage() {
               Review and update items saved to your customer account.
             </p>
           </div>
+          {cartNotice ? (
+            <div
+              role={cartNotice.kind === "warning" ? "alert" : "status"}
+              className={`mb-6 flex items-start justify-between gap-4 rounded-2xl border px-5 py-4 text-sm leading-6 ${
+                cartNotice.kind === "warning"
+                  ? "border-amber-200 bg-amber-50 text-amber-950"
+                  : "border-brand/20 bg-soft text-foreground"
+              }`}
+            >
+              <p>{cartNotice.message}</p>
+              <Button
+                aria-label="Dismiss reorder message"
+                className="shrink-0"
+                onClick={() => setCartNotice(null)}
+                variant="ghost"
+              >
+                Dismiss
+              </Button>
+            </div>
+          ) : null}
           {pageContent}
         </Container>
       </main>

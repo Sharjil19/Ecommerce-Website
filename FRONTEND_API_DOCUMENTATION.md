@@ -326,6 +326,7 @@ Customer role required. Creates an order from the current cart and empties the c
   "total_amount": "39.98",
   "status": "pending",
   "payment_status": "pending",
+  "customer_can_cancel": true,
   "created_at": "2026-01-15T10:30:00Z",
   "items": [
     {
@@ -349,6 +350,14 @@ Customer role required. Returns the caller's orders, newest first, as `OrderResp
 ### `GET /orders/{order_id}`
 
 Customer role required. Returns the caller's `OrderResponse`; another user's order is reported as `404 {"detail":"Order not found"}`.
+
+### `POST /orders/{order_id}/cancel`
+
+`OrderResponse` includes a server-derived `customer_can_cancel` boolean: it is true only when fulfillment status and payment status are both `"pending"` and no Razorpay order ID is recorded. The provider ID is not included in the response. This value is for display only; cancellation is still validated under the order lock.
+
+Requires an authenticated, active customer and has no request body. Only the order owner can cancel; a missing or non-owned order returns `404 {"detail":"Order not found"}`. A non-pending fulfillment or payment status, paid order, or recorded Razorpay order ID returns `409`; authentication/role failures use the standard `401`/`403` responses. The backend remains authoritative if the response value becomes stale.
+
+Success `200 OrderResponse` returns the updated existing response fields (`id`, `user_id`, `shipping_address`, `total_amount`, `status`, `payment_status`, `created_at`, and `items`), with status `"cancelled"`. The order is retained. The backend locks the order row, rechecks eligibility, locks each referenced product, restores every order-item quantity, and commits the status and stock changes in one transaction. If a referenced product is missing, cancellation returns `409` and the transaction rolls back without silently skipping stock. Concurrent cancellation attempts serialize on the order lock, so only the request that finds the order eligible can restore stock.
 
 ### `GET /orders/vendor/my`
 
@@ -387,15 +396,17 @@ Admin only. Required body:
 
 Allowed values: `"processing"`, `"shipped"`, `"delivered"`, `"cancelled"`. Returns updated `OrderResponse`. Missing order: `404 {"detail":"Order not found"}`. An order already `"delivered"` or `"cancelled"` cannot be changed (`400 {"detail":"This order can no longer be updated"}`). Setting status to cancelled restores stock for its order items.
 
-**Limitations:** No vendor order-status update/fulfillment endpoint is implemented. No customer cancel endpoint, shipment tracking, address book, or order pagination is implemented. Order creation does not itself require successful payment; the client must call payment creation and verification separately.
+When setting status to `"cancelled"`, the admin route locks and rechecks the order, rejects paid orders and orders with a recorded Razorpay order ID with `409`, and restores stock in the same transaction as the status change. A missing referenced product returns `409` and rolls back both stock restoration and status change. Admin cannot advance an unpaid order with a recorded Razorpay order ID to `"processing"`, `"shipped"`, or `"delivered"`; payment must be verified first. Other status updates remain available under these safeguards. A payment-linked order cannot be cancelled through this workflow; no provider cancellation, refund, or reconciliation operation is implemented.
+
+**Limitations:** No vendor order-status update/fulfillment endpoint is implemented. No shipment tracking, address book, or order pagination is implemented. Order creation does not itself require successful payment; the client must call payment creation and verification separately.
 
 ## Razorpay payments
 
-Both routes require the customer role and restrict lookup to the caller's order. During development and testing, use Razorpay **TEST MODE credentials only**. Razorpay credentials are read from backend environment configuration and are not part of frontend requests. The key ID is intentionally returned for checkout initialization; the Key Secret must remain backend-only and must never be sent to the frontend.
+Both routes require the customer role and restrict lookup to the caller's order. During development and testing, use Razorpay **TEST MODE credentials only**. The backend fails closed with `503 {"detail":"Razorpay TEST MODE is not configured"}` if the key ID is missing, is not prefixed with `rzp_test_`, or the key secret is missing. This check applies to payment-order creation and verification; the frontend check is an additional safeguard, not the security boundary. Razorpay credentials are read from backend environment configuration and are not part of frontend requests. The test key ID is intentionally returned for checkout initialization; the Key Secret must remain backend-only and must never be sent to the frontend.
 
 ### `POST /payments/orders/{order_id}`
 
-No request body. Creates a Razorpay order for the caller's NexCart order, or reuses its previously recorded Razorpay order ID. Amount is computed from the order total in paise and currency is INR.
+No request body. Creates a Razorpay order for the caller's pending NexCart order, or reuses its previously recorded Razorpay order ID. Fulfillment and payment statuses must both be `"pending"`. Amount is computed from the order total in paise and currency is INR.
 
 Success `200 PaymentOrderResponse`:
 
@@ -409,7 +420,7 @@ Success `200 PaymentOrderResponse`:
 }
 ```
 
-Errors: missing/other customer's order `404 {"detail":"Order not found"}`; cancelled order `409 {"detail":"Cancelled orders cannot be paid"}`; already paid or non-positive amount `400`; missing Razorpay configuration `500`; Razorpay order creation failure `502 {"detail":"Unable to create Razorpay order"}`. The key ID is publishable checkout configuration, not the secret.
+Errors: missing/other customer's order `404 {"detail":"Order not found"}`; non-pending fulfillment or payment status `409`; already paid or non-positive amount `400`; missing or non-test Razorpay configuration `503 {"detail":"Razorpay TEST MODE is not configured"}`; Razorpay order creation failure `502 {"detail":"Unable to create Razorpay order"}`. If the provider creates an order but the database commit fails, the API returns `502` and the provider order may remain orphaned; a retry may create another provider order. No provider reconciliation or idempotency operation is implemented. The key ID is publishable checkout configuration, not the secret.
 
 ### `POST /payments/verify`
 
@@ -423,7 +434,7 @@ Requires all three request strings:
 }
 ```
 
-The backend verifies the signature, fetches the payment from Razorpay, checks its order ID, amount in paise, INR currency, and requires status `"captured"` before marking the local order paid.
+The backend verifies the signature, fetches the payment from Razorpay, checks its order ID, amount in paise, INR currency, and requires status `"captured"` before marking the local order paid. It then locks and rechecks that the caller-owned order still has pending fulfillment and payment statuses and still references the submitted Razorpay order ID.
 
 Success `200 PaymentVerificationResponse`:
 
@@ -436,11 +447,15 @@ Success `200 PaymentVerificationResponse`:
 }
 ```
 
-Errors: order not found `404`; cancelled order `409 {"detail":"Cancelled orders cannot be paid"}`; already paid, failed signature, wrong order/amount/currency `400`; payment not captured `409 {"detail":"Payment is verified but not captured yet"}`; Razorpay fetch failure `502`; missing Razorpay configuration `500`.
+Errors: order not found `404`; non-pending fulfillment or payment status `409`; already paid, failed signature, wrong order/amount/currency `400`; payment not captured `409 {"detail":"Payment is verified but not captured yet"}`; Razorpay fetch failure `502`; missing or non-test Razorpay configuration `503 {"detail":"Razorpay TEST MODE is not configured"}`.
 
-**Known limitation:** The order-cancellation workflow is not synchronized with payment processing. A cancellation can race with a Razorpay Checkout already in progress; the cancelled-order checks reject orders that are already cancelled when the payment route checks them, but this is not production-ready race protection.
+Order cancellation, Razorpay order creation, payment verification, and admin status updates synchronize on the local order row. Provider-order creation rechecks the pending order while holding its lock until the returned provider order ID is committed; customer and admin cancellation reject orders with a recorded Razorpay order ID. Verification checks the provider response first, then locks and rechecks current fulfillment status, payment status, ownership, and provider-order matching before marking it paid.
 
-**Not implemented:** No Razorpay webhook, idempotency, or concurrency protection is implemented. Payment state changes only through this client-driven verification endpoint; do not treat the browser callback alone as proof of payment.
+The frontend handles Razorpay Checkout's documented `payment.failed` event as a failure of that attempt only. It does not mark the NexCart order paid or clear its provider order ID; closing Checkout or retrying does not itself make the order cancellable. Razorpay's TEST MODE card flow may display a mock bank authentication/OTP step; this screen is controlled by the selected payment method and Razorpay Checkout, not by NexCart. See [Razorpay Standard Checkout integration](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps/) and [Razorpay test card details](https://razorpay.com/docs/payments/payments/test-card-details/).
+
+**Race limitation:** Database locking cannot prevent a customer from completing a Razorpay Checkout that was already open. An unpaid order with a saved Razorpay order ID cannot be cancelled or advanced to fulfillment by the current customer/admin workflows; verification still rechecks the pending state before marking it paid. No automatic refund or provider reconciliation operation is implemented or claimed here.
+
+**Not implemented:** No Razorpay webhook or request idempotency is implemented. Payment state changes only through this client-driven verification endpoint; do not treat the browser callback alone as proof of payment.
 
 ## Admin vendor management
 
@@ -480,14 +495,14 @@ The backend declares models in `backend/app/models.py`; `Base.metadata.create_al
 
 - **CORS:** The backend allows these local frontend origins: `http://localhost:3000`, `http://127.0.0.1:3000`, `http://localhost:3001`, and `http://127.0.0.1:3001`. Configure the deployed frontend origin explicitly in `backend/app/main.py` for cross-origin browser requests from other origins. Credentials are not enabled for CORS.
 - **Base URL:** The frontend reads `NEXT_PUBLIC_API_BASE_URL` from `frontend/.env.local` through the centralized API client in `frontend/src/lib/api/client.ts`. Local development currently uses `http://127.0.0.1:8000`; configure an environment-specific API URL for each deployment environment.
-- **Current frontend:** Customer authentication and public product catalog/detail API integration are implemented.
+- **Current frontend:** Customer authentication, catalog, cart, customer order history/details/cancellation, and Razorpay Checkout integration are implemented.
 - **Token handling:** Send `Authorization: Bearer <access_token>` on protected calls. No refresh-token endpoint or logout/revocation endpoint is implemented. Handle `401` by clearing/renewing client state via sign-in; there is no refresh flow.
 - **Errors:** Parse FastAPI JSON `detail`; validation errors use the framework's `422` detail-array format. Role/access failures use `403`.
 - **Catalog:** The public product catalog is available through `GET /products`; individual product lookup is available through `GET /products/{product_id}`.
 - **Authentication details:** Registration creates customers/vendors only. Admin accounts must be provisioned outside the public API; `backend/create_admin.py` is an interactive setup script.
 - **Payment flow:** Create the NexCart order first, then request a Razorpay order, use the returned public key/order/amount with Razorpay Checkout, and submit all verification fields to `/payments/verify`. The server expects a captured INR payment with the exact order amount.
 - **Operational setup:** Backend requires database and JWT configuration at startup; Razorpay credentials are required for payment operations. Configure these only in the backend environment, never in frontend code. Values are intentionally omitted here.
-- **Not implemented in routes:** Categories APIs, vendor fulfillment/status mutation, guest-cart merging, saved addresses, order cancellation by customer, payment webhooks, and admin user/reporting APIs.
+- **Not implemented in routes:** Categories APIs, vendor fulfillment/status mutation, guest-cart merging, saved addresses, payment webhooks, and admin user/reporting APIs.
 
 ## Integration readiness
 

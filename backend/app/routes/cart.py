@@ -5,6 +5,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_customer
+from app.core.product_eligibility import (
+    is_approved_vendor,
+    lock_product_vendors,
+    public_products_query
+)
 from app.database import get_db
 from app.models import Cart, CartItem, Product, User
 from app.schemas import (
@@ -40,6 +45,31 @@ def get_or_create_cart(
         db.refresh(cart)
 
     return cart
+
+
+def lock_customer_cart(
+    db: Session,
+    current_user: User
+):
+    cart = get_or_create_cart(db, current_user)
+    locked_cart = (
+        db.query(Cart)
+        .filter(
+            Cart.id == cart.id,
+            Cart.user_id == current_user.id
+        )
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
+
+    if locked_cart is None:
+        raise HTTPException(
+            status_code=409,
+            detail="The cart changed while the request was processing. Refresh and try again."
+        )
+
+    return locked_cart
 
 
 # -----------------------------
@@ -108,14 +138,16 @@ def add_to_cart(
     current_user: User = Depends(get_current_customer)
 ):
 
-    product = db.query(Product).filter(
-        Product.id == item_data.product_id
-    ).first()
+    product = (
+        public_products_query(db)
+        .filter(Product.id == item_data.product_id)
+        .first()
+    )
 
     if product is None:
         raise HTTPException(
             status_code=404,
-            detail="Product not found"
+            detail="Product not found or unavailable"
         )
 
     if product.stock <= 0:
@@ -130,34 +162,71 @@ def add_to_cart(
             detail="Requested quantity exceeds available stock"
         )
 
-    cart = get_or_create_cart(db, current_user)
+    cart = lock_customer_cart(db, current_user)
+    cart_items = (
+        db.query(CartItem)
+        .filter(
+            CartItem.cart_id == cart.id,
+            CartItem.product_id == item_data.product_id
+        )
+        .order_by(CartItem.product_id.asc(), CartItem.id.asc())
+        .with_for_update()
+        .populate_existing()
+        .all()
+    )
+    product = (
+        db.query(Product)
+        .filter(Product.id == item_data.product_id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
 
-    cart_item = db.query(CartItem).filter(
-        CartItem.cart_id == cart.id,
-        CartItem.product_id == product.id
-    ).first()
+    if product is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Product not found or unavailable"
+        )
 
-    if cart_item:
+    vendors = lock_product_vendors(db, [product])
+    if not is_approved_vendor(vendors.get(product.vendor_id)):
+        raise HTTPException(
+            status_code=404,
+            detail="Product not found or unavailable"
+        )
 
-        new_quantity = cart_item.quantity + item_data.quantity
+    if product.stock <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Product is out of stock"
+        )
 
-        if new_quantity > product.stock:
-            raise HTTPException(
-                status_code=400,
-                detail="Requested quantity exceeds available stock"
-            )
+    if item_data.quantity > product.stock:
+        raise HTTPException(
+            status_code=400,
+            detail="Requested quantity exceeds available stock"
+        )
 
-        cart_item.quantity = new_quantity
+    existing_quantity = sum(cart_item.quantity for cart_item in cart_items)
+    new_quantity = existing_quantity + item_data.quantity
 
+    if new_quantity > product.stock:
+        raise HTTPException(
+            status_code=400,
+            detail="Requested quantity exceeds available stock"
+        )
+
+    if cart_items:
+        canonical_item = cart_items[0]
+        canonical_item.quantity = new_quantity
+        for duplicate_item in cart_items[1:]:
+            db.delete(duplicate_item)
     else:
-
-        cart_item = CartItem(
+        db.add(CartItem(
             cart_id=cart.id,
             product_id=product.id,
             quantity=item_data.quantity
-        )
-
-        db.add(cart_item)
+        ))
 
     db.commit()
     db.refresh(cart)
@@ -180,12 +249,17 @@ def update_cart_item(
     current_user: User = Depends(get_current_customer)
 ):
 
-    cart = get_or_create_cart(db, current_user)
+    cart = lock_customer_cart(db, current_user)
 
-    cart_item = db.query(CartItem).filter(
-        CartItem.id == item_id,
-        CartItem.cart_id == cart.id
-    ).first()
+    cart_item = (
+        db.query(CartItem)
+        .filter(
+            CartItem.id == item_id,
+            CartItem.cart_id == cart.id
+        )
+        .populate_existing()
+        .first()
+    )
 
     if cart_item is None:
         raise HTTPException(
@@ -193,13 +267,55 @@ def update_cart_item(
             detail="Cart item not found"
         )
 
-    if item_data.quantity > cart_item.product.stock:
+    cart_items = (
+        db.query(CartItem)
+        .filter(
+            CartItem.cart_id == cart.id,
+            CartItem.product_id == cart_item.product_id
+        )
+        .order_by(CartItem.product_id.asc(), CartItem.id.asc())
+        .with_for_update()
+        .populate_existing()
+        .all()
+    )
+
+    if not cart_items:
+        raise HTTPException(
+            status_code=404,
+            detail="Cart item not found"
+        )
+
+    product = (
+        db.query(Product)
+        .filter(Product.id == cart_item.product_id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
+
+    if product is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Product not found"
+        )
+
+    vendors = lock_product_vendors(db, [product])
+    if not is_approved_vendor(vendors.get(product.vendor_id)):
+        raise HTTPException(
+            status_code=404,
+            detail="Product not found or unavailable"
+        )
+
+    if item_data.quantity > product.stock:
         raise HTTPException(
             status_code=400,
             detail="Requested quantity exceeds available stock"
         )
 
-    cart_item.quantity = item_data.quantity
+    canonical_item = cart_items[0]
+    canonical_item.quantity = item_data.quantity
+    for duplicate_item in cart_items[1:]:
+        db.delete(duplicate_item)
 
     db.commit()
     db.refresh(cart)
@@ -221,12 +337,18 @@ def remove_cart_item(
     current_user: User = Depends(get_current_customer)
 ):
 
-    cart = get_or_create_cart(db, current_user)
+    cart = lock_customer_cart(db, current_user)
 
-    cart_item = db.query(CartItem).filter(
-        CartItem.id == item_id,
-        CartItem.cart_id == cart.id
-    ).first()
+    cart_item = (
+        db.query(CartItem)
+        .filter(
+            CartItem.id == item_id,
+            CartItem.cart_id == cart.id
+        )
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
 
     if cart_item is None:
         raise HTTPException(
@@ -255,9 +377,18 @@ def clear_cart(
     current_user: User = Depends(get_current_customer)
 ):
 
-    cart = get_or_create_cart(db, current_user)
+    cart = lock_customer_cart(db, current_user)
 
-    cart.items.clear()
+    cart_items = (
+        db.query(CartItem)
+        .filter(CartItem.cart_id == cart.id)
+        .order_by(CartItem.product_id.asc(), CartItem.id.asc())
+        .with_for_update()
+        .populate_existing()
+        .all()
+    )
+    for cart_item in cart_items:
+        db.delete(cart_item)
 
     db.commit()
     db.refresh(cart)

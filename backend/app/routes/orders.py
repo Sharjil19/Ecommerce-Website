@@ -5,11 +5,15 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Cart, Order, OrderItem, Product, User
+from app.models import Cart, CartItem, Order, OrderItem, Product, User
 from app.core.dependencies import (
     get_current_customer,
     get_approved_vendor,
     get_current_admin
+)
+from app.core.product_eligibility import (
+    is_approved_vendor,
+    lock_product_vendors
 )
 from app.schemas import (
     OrderCreate,
@@ -23,6 +27,43 @@ router = APIRouter(
     prefix="/orders",
     tags=["Orders"]
 )
+
+ORDER_STATUS_TRANSITIONS = {
+    "pending": {"processing", "cancelled"},
+    "processing": {"shipped", "cancelled"},
+    "shipped": {"delivered", "cancelled"},
+    "delivered": set(),
+    "cancelled": set()
+}
+FULFILLMENT_STATUSES = {"processing", "shipped", "delivered"}
+
+
+def _restore_order_stock(db: Session, order: Order):
+    items = sorted(order.items, key=lambda item: (item.product_id, item.id))
+    products = {}
+
+    for product_id in sorted({item.product_id for item in items}):
+        product = (
+            db.query(Product)
+            .filter(Product.id == product_id)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
+
+        if product is None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Cannot cancel this order because a required product "
+                    "no longer exists"
+                )
+            )
+
+        products[product_id] = product
+
+    for item in items:
+        products[item.product_id].stock += item.quantity
 
 
 # --------------------------------
@@ -39,43 +80,84 @@ def create_order(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_customer)
 ):
-    cart = (
-        db.query(Cart)
-        .filter(Cart.user_id == current_user.id)
-        .first()
-    )
-
-    if cart is None or not cart.items:
-        raise HTTPException(
-            status_code=400,
-            detail="Your cart is empty"
+    try:
+        cart = (
+            db.query(Cart)
+            .filter(Cart.user_id == current_user.id)
+            .with_for_update()
+            .populate_existing()
+            .first()
         )
 
-    try:
-        total_amount = Decimal("0.00")
-        order_items_data = []
+        if cart is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Your cart is empty"
+            )
 
-        # Validate stock and calculate order total
-        for cart_item in cart.items:
+        cart_items = (
+            db.query(CartItem)
+            .filter(CartItem.cart_id == cart.id)
+            .order_by(CartItem.product_id.asc(), CartItem.id.asc())
+            .with_for_update()
+            .populate_existing()
+            .all()
+        )
+
+        if not cart_items:
+            raise HTTPException(
+                status_code=400,
+                detail="Your cart is empty"
+            )
+
+        quantities_by_product = {}
+        for cart_item in cart_items:
+            quantities_by_product[cart_item.product_id] = (
+                quantities_by_product.get(cart_item.product_id, 0)
+                + cart_item.quantity
+            )
+
+        products = {}
+        for product_id in sorted(quantities_by_product):
             product = (
                 db.query(Product)
-                .filter(Product.id == cart_item.product_id)
+                .filter(Product.id == product_id)
                 .with_for_update()
+                .populate_existing()
                 .first()
             )
 
             if product is None:
                 raise HTTPException(
                     status_code=404,
-                    detail=f"Product {cart_item.product_id} not found"
+                    detail=f"Product {product_id} not found"
                 )
 
-            if cart_item.quantity > product.stock:
+            products[product_id] = product
+
+        vendors = lock_product_vendors(db, list(products.values()))
+        for product in products.values():
+            if not is_approved_vendor(vendors.get(product.vendor_id)):
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "A product in your cart is no longer available from "
+                        "an approved vendor"
+                    )
+                )
+
+        for product_id, product in products.items():
+            if quantities_by_product[product_id] > product.stock:
                 raise HTTPException(
                     status_code=400,
                     detail=f"Insufficient stock for {product.name}"
                 )
 
+        total_amount = Decimal("0.00")
+        order_items_data = []
+
+        for cart_item in cart_items:
+            product = products[cart_item.product_id]
             unit_price = Decimal(str(product.price))
             line_total = unit_price * cart_item.quantity
 
@@ -90,7 +172,6 @@ def create_order(
                 "line_total": line_total
             })
 
-        # Create order
         new_order = Order(
             user_id=current_user.id,
             shipping_address=order_data.shipping_address,
@@ -102,10 +183,7 @@ def create_order(
         db.add(new_order)
         db.flush()
 
-        # Create order items and reduce stock
         for item_data in order_items_data:
-            product = item_data["product"]
-
             order_item = OrderItem(
                 order_id=new_order.id,
                 product_id=item_data["product_id"],
@@ -117,10 +195,10 @@ def create_order(
 
             db.add(order_item)
 
-            product.stock -= item_data["quantity"]
+        for product_id, quantity in quantities_by_product.items():
+            products[product_id].stock -= quantity
 
-        # Empty the customer's cart
-        for cart_item in list(cart.items):
+        for cart_item in cart_items:
             db.delete(cart_item)
 
         db.commit()
@@ -182,6 +260,74 @@ def get_order_details(
         )
 
     return order
+
+
+# --------------------------------
+# Customer: Cancel Own Order
+# --------------------------------
+
+@router.post(
+    "/{order_id}/cancel",
+    response_model=OrderResponse
+)
+def cancel_order(
+    order_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_customer)
+):
+    order = (
+        db.query(Order)
+        .filter(
+            Order.id == order_id,
+            Order.user_id == current_user.id
+        )
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
+
+    if order is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Order not found"
+        )
+
+    if order.payment_status == "paid":
+        raise HTTPException(
+            status_code=409,
+            detail="Paid orders cannot be cancelled"
+        )
+
+    if order.payment_status != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail="Only orders with pending payment status can be cancelled"
+        )
+
+    if order.status != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail="Only pending orders can be cancelled"
+        )
+
+    if order.razorpay_order_id is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Orders with a Razorpay order cannot be cancelled"
+        )
+
+    try:
+        _restore_order_stock(db, order)
+        order.status = "cancelled"
+
+        db.commit()
+        db.refresh(order)
+
+        return order
+
+    except Exception:
+        db.rollback()
+        raise
 
 
 # --------------------------------
@@ -271,36 +417,60 @@ def update_order_status(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin)
 ):
-    order = (
-        db.query(Order)
-        .filter(Order.id == order_id)
-        .first()
-    )
-
-    if order is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Order not found"
-        )
-
-    if order.status in ["delivered", "cancelled"]:
-        raise HTTPException(
-            status_code=400,
-            detail="This order can no longer be updated"
-        )
-
     try:
-        # Restore stock if the order is cancelled
-        if status_data.status == "cancelled":
-            for item in order.items:
-                product = (
-                    db.query(Product)
-                    .filter(Product.id == item.product_id)
-                    .first()
+        order = (
+            db.query(Order)
+            .filter(Order.id == order_id)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
+
+        if order is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Order not found"
+            )
+
+        if status_data.status not in ORDER_STATUS_TRANSITIONS.get(
+            order.status,
+            set()
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Order cannot transition from {order.status} "
+                    f"to {status_data.status}"
+                )
+            )
+
+        if status_data.status in FULFILLMENT_STATUSES:
+            if order.payment_status != "paid":
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Only orders with verified paid status can enter "
+                        "fulfilment"
+                    )
+                )
+        else:
+            if order.payment_status == "paid":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Paid orders cannot be cancelled"
                 )
 
-                if product is not None:
-                    product.stock += item.quantity
+            if order.razorpay_order_id is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Orders with a Razorpay payment order cannot be "
+                        "cancelled through this workflow"
+                    )
+                )
+
+        if status_data.status == "cancelled":
+            _restore_order_stock(db, order)
 
         order.status = status_data.status
 

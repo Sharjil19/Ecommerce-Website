@@ -18,9 +18,9 @@ export interface UserResponse {
   id: number;
   full_name: string;
   email: string;
-  role: string;
+  role: UserRole;
   is_active: boolean;
-  vendor_status: VendorStatus | string;
+  vendor_status: VendorStatus;
   created_at: string;
 }
 

@@ -9,10 +9,16 @@ import { useOrderSession } from "@/components/orders/order-session-provider";
 import { Button } from "@/components/ui/button";
 import { Container } from "@/components/ui/container";
 
-const navigation = [
+const customerNavigation = [
   { href: "/#top", label: "Home" },
   { href: "/products", label: "Products" },
   { href: "/cart", label: "Shopping cart" },
+  { href: "/#about", label: "About" },
+];
+
+const publicNavigation = [
+  { href: "/#top", label: "Home" },
+  { href: "/products", label: "Products" },
   { href: "/#about", label: "About" },
 ];
 
@@ -24,6 +30,27 @@ export function SiteHeader() {
   const { clearRecentOrder } = useOrderSession();
   const visibleCartCount =
     cartStatus === "loaded" && itemCount > 0 ? itemCount : null;
+  const isCustomer =
+    status === "authenticated" && user?.role === "customer";
+  const isVendor = status === "authenticated" && user?.role === "vendor";
+  const isAdmin = status === "authenticated" && user?.role === "admin";
+  const navigation = isCustomer
+    ? customerNavigation
+    : isVendor
+      ? [
+          ...publicNavigation,
+          {
+            href: "/vendor",
+            label:
+              user?.vendor_status === "approved"
+                ? "Vendor dashboard"
+                : "Vendor status",
+          },
+          { href: "/vendor/profile", label: "Vendor profile" },
+        ]
+      : isAdmin
+        ? [...publicNavigation, { href: "/admin", label: "Admin" }]
+        : [...publicNavigation, { href: "/cart", label: "Shopping cart" }];
 
   function handleSignOut() {
     clearRecentOrder();
@@ -75,6 +102,18 @@ export function SiteHeader() {
             Log out
           </Button>
         </>
+      );
+    }
+
+    if (status === "authenticated" && user) {
+      return (
+        <Button
+          onClick={handleSignOut}
+          variant={mobile ? "outline" : "ghost"}
+          className={mobile ? "mt-2 w-full" : ""}
+        >
+          Log out
+        </Button>
       );
     }
 

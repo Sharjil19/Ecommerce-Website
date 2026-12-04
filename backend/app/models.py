@@ -297,6 +297,14 @@ class Order(Base):
         cascade="all, delete-orphan"
     )
 
+    @property
+    def customer_can_cancel(self) -> bool:
+        return (
+            self.status == "pending"
+            and self.payment_status == "pending"
+            and self.razorpay_order_id is None
+        )
+
 
 class OrderItem(Base):
     __tablename__ = "order_items"

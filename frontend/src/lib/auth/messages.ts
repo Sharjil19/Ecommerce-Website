@@ -1,12 +1,5 @@
 import { ApiError } from "@/lib/api/client";
 
-export class NonCustomerAccountError extends Error {
-  constructor() {
-    super("Only customer accounts can access the customer account area.");
-    this.name = "NonCustomerAccountError";
-  }
-}
-
 const fieldLabels: Record<string, string> = {
   full_name: "Name",
   email: "Email",
@@ -45,16 +38,12 @@ export function getAuthErrorMessage(
   error: unknown,
   fallback: string,
 ): string {
-  if (error instanceof NonCustomerAccountError) {
-    return error.message;
-  }
-
   if (error instanceof ApiError) {
     if (error.status === 401) {
       return "Those email and password details don't match. Please try again.";
     }
     if (error.status === 403) {
-      return "This account is not currently authorized. Please contact support if you think this is a mistake.";
+      return "This account is inactive or is not currently authorized. Please contact support if you think this is a mistake.";
     }
     if (error.status === 409) {
       return "An account with this email already exists. Try signing in instead.";

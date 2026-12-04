@@ -4,9 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth/auth-provider";
+import { CancelOrderButton } from "@/components/orders/cancel-order-button";
 import { useOrderSession } from "@/components/orders/order-session-provider";
 import { OrderSummary } from "@/components/orders/order-summary";
 import { PayNowButton } from "@/components/orders/pay-now-button";
+import { ReorderOrderButton } from "@/components/orders/reorder-order-button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
@@ -76,7 +78,7 @@ export function OrderDetails({ orderId }: { orderId: string }) {
     }
   }, [parsedId]);
 
-  const refreshOrder = useCallback(async () => {
+  const refreshOrder = useCallback(async (cancelledOrder?: OrderResponse) => {
     if (
       authStatus !== "authenticated" ||
       user?.role !== "customer" ||
@@ -87,6 +89,14 @@ export function OrderDetails({ orderId }: { orderId: string }) {
     }
 
     const customerId = user.id;
+    if (cancelledOrder) {
+      setState({
+        orderId,
+        customerId,
+        status: "loaded",
+        order: cancelledOrder,
+      });
+    }
     const requestSequence = ++orderRequestSequence.current;
     const refreshedOrder = await getOrderById(accessToken, parsedId);
 
@@ -334,6 +344,19 @@ export function OrderDetails({ orderId }: { orderId: string }) {
             >
               Continue shopping
             </Link>
+            {stateMatchesCurrentCustomer &&
+            state.status === "loaded" &&
+            authStatus === "authenticated" &&
+            user?.role === "customer" &&
+            user.is_active &&
+            displayOrder.user_id === user.id &&
+            displayOrder.status === "cancelled" ? (
+              <ReorderOrderButton order={displayOrder} />
+            ) : null}
+            <CancelOrderButton
+              order={displayOrder}
+              onRefreshOrder={refreshOrder}
+            />
           </div>
           {authStatus === "authenticated" &&
           user?.role === "customer" &&

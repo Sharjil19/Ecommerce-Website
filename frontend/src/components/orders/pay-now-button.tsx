@@ -31,8 +31,18 @@ interface RazorpayCheckoutOptions {
   };
 }
 
+interface RazorpayPaymentFailureResponse {
+  error?: {
+    description?: string;
+  };
+}
+
 interface RazorpayCheckoutInstance {
   open: () => void;
+  on: (
+    event: "payment.failed",
+    handler: (response: RazorpayPaymentFailureResponse) => void,
+  ) => void;
 }
 
 interface RazorpayCheckoutConstructor {
@@ -233,6 +243,45 @@ export function PayNowButton({
 
     try {
       const paymentOrder = await createPaymentOrder(accessToken, order.id);
+      let latestOrder: OrderResponse;
+      try {
+        latestOrder = await onRefreshOrder();
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          signOut();
+        }
+        setFlowState("needs-refresh");
+        setErrorMessage(
+          `Payment setup was started, but the latest order status could not be refreshed. ${getPaymentErrorMessage(error)}`,
+        );
+        requestInFlight.current = false;
+        return;
+      }
+
+      if (latestOrder.status === "cancelled") {
+        setFlowState("needs-refresh");
+        setErrorMessage("This order was cancelled and cannot be paid.");
+        requestInFlight.current = false;
+        return;
+      }
+
+      if (latestOrder.payment_status === "paid") {
+        setFlowState("confirmed");
+        setStatusMessage("Payment was confirmed by NexCart.");
+        onPaymentConfirmed();
+        requestInFlight.current = false;
+        return;
+      }
+
+      if (latestOrder.payment_status !== "pending") {
+        setFlowState("needs-refresh");
+        setErrorMessage(
+          "The latest payment status is not pending. Refresh the order before continuing.",
+        );
+        requestInFlight.current = false;
+        return;
+      }
+
       if (!paymentOrder.razorpay_key_id.startsWith("rzp_test_")) {
         throw new Error(
           "Checkout was blocked because the backend did not return a Razorpay TEST MODE key.",
@@ -285,6 +334,18 @@ export function PayNowButton({
         },
       });
 
+      checkout.on("payment.failed", () => {
+        if (checkoutCallbackHandled.current) {
+          return;
+        }
+
+        setErrorMessage(
+          "This payment attempt was unsuccessful. Your order is still awaiting payment confirmation. You can retry in Checkout or close Checkout to refresh your order status.",
+        );
+        setStatusMessage(null);
+        setFlowState("checkout-open");
+      });
+
       setFlowState("opening-checkout");
       checkout.open();
       if (!checkoutCallbackHandled.current) {
@@ -296,10 +357,10 @@ export function PayNowButton({
       }
 
       const requiresStatusRefresh =
-        error instanceof ApiError &&
-        (error.status === 409 ||
-          (error.status === 400 &&
-            error.detail === "This order is already paid"));
+        !(error instanceof ApiError) ||
+        error.status >= 500 ||
+        error.status === 409 ||
+        (error.status === 400 && error.detail === "This order is already paid");
 
       setFlowState(requiresStatusRefresh ? "needs-refresh" : "idle");
       setErrorMessage(

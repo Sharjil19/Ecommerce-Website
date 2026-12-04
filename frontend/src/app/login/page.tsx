@@ -12,6 +12,7 @@ import { LoadingIndicator } from "@/components/ui/loading-indicator";
 import { apiClient } from "@/lib/api/client";
 import { AUTH_ENDPOINTS } from "@/lib/api/endpoints";
 import { getAuthErrorMessage } from "@/lib/auth/messages";
+import { getPostLoginPath } from "@/lib/auth/redirects";
 import type { TokenResponse, UserLogin } from "@/types/auth";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -29,8 +30,11 @@ export default function LoginPage() {
   const submissionInFlight = useRef(false);
 
   useEffect(() => {
-    if (status === "authenticated" && user?.role === "customer") {
-      router.replace("/account");
+    if (status === "authenticated" && user) {
+      const returnTo = new URLSearchParams(window.location.search).get(
+        "returnTo",
+      );
+      router.replace(getPostLoginPath(user.role, returnTo));
     }
   }, [router, status, user]);
 
@@ -76,8 +80,11 @@ export default function LoginPage() {
         throw new Error("The backend returned an unsupported token type.");
       }
 
-      await signIn(tokenResponse.access_token);
-      router.replace("/account");
+      const signedInUser = await signIn(tokenResponse.access_token);
+      const returnTo = new URLSearchParams(window.location.search).get(
+        "returnTo",
+      );
+      router.replace(getPostLoginPath(signedInUser.role, returnTo));
     } catch (error) {
       setFormError(
         getAuthErrorMessage(
@@ -94,9 +101,9 @@ export default function LoginPage() {
   if (status === "loading" || status === "authenticated") {
     return (
       <AuthPageShell
-        eyebrow="Customer sign in"
+        eyebrow="Account sign in"
         title="Welcome back."
-        description="Checking your customer session."
+        description="Checking your account session."
       >
         <LoadingIndicator label="Restoring your session…" />
       </AuthPageShell>
@@ -105,9 +112,9 @@ export default function LoginPage() {
 
   return (
     <AuthPageShell
-      eyebrow="Customer sign in"
+      eyebrow="Account sign in"
       title="Welcome back."
-      description="Sign in to view your customer account."
+      description="Sign in to continue to your NexCart account."
     >
       <form className="grid gap-5" noValidate onSubmit={handleSubmit}>
         {sessionMessage && (

@@ -69,6 +69,23 @@ export async function getOrderById(
   );
 }
 
+export async function cancelOrder(
+  accessToken: string,
+  orderId: number,
+): Promise<OrderResponse> {
+  if (!Number.isSafeInteger(orderId) || orderId < 1) {
+    throw new RangeError("Order ID must be a positive integer.");
+  }
+
+  return requireOrderResponse(
+    await apiClient.post<OrderResponse>(
+      ORDER_ENDPOINTS.cancel(orderId),
+      undefined,
+      { accessToken },
+    ),
+  );
+}
+
 function getValidationMessages(detail: unknown): string | undefined {
   if (!Array.isArray(detail)) {
     return undefined;

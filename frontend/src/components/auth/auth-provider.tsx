@@ -11,11 +11,8 @@ import {
 } from "react";
 import { ApiError, apiClient } from "@/lib/api/client";
 import { AUTH_ENDPOINTS } from "@/lib/api/endpoints";
-import {
-  getAuthErrorMessage,
-  NonCustomerAccountError,
-} from "@/lib/auth/messages";
-import type { UserResponse } from "@/types/auth";
+import { getAuthErrorMessage } from "@/lib/auth/messages";
+import type { UserResponse, UserRole } from "@/types/auth";
 
 const SESSION_TOKEN_KEY = "nexcart.customer.access_token";
 
@@ -30,11 +27,16 @@ interface AuthContextValue {
   status: AuthStatus;
   user: UserResponse | null;
   sessionMessage: string | null;
+  accountUnavailable: boolean;
   signIn: (accessToken: string) => Promise<UserResponse>;
   signOut: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+function isUserRole(role: unknown): role is UserRole {
+  return role === "customer" || role === "vendor" || role === "admin";
+}
 
 function removeStoredToken(): boolean {
   try {
@@ -50,6 +52,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [user, setUser] = useState<UserResponse | null>(null);
   const [sessionMessage, setSessionMessage] = useState<string | null>(null);
+  const [accountUnavailable, setAccountUnavailable] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -70,6 +73,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (!savedToken) {
         if (active) {
+          setAccountUnavailable(false);
           setStatus("unauthenticated");
         }
         return;
@@ -84,23 +88,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        if (!profile) {
+        if (!profile || !isUserRole(profile.role)) {
+          removeStoredToken();
+          setAccessToken(null);
+          setUser(null);
           setStatus("error");
           setSessionMessage(
-            "The backend did not return a profile. Please try signing in again.",
+            "The backend did not return a valid account profile. Please sign in again.",
           );
           return;
         }
 
-        if (profile.role !== "customer") {
+        if (!profile.is_active) {
           const removed = removeStoredToken();
           setAccessToken(null);
           setUser(null);
+          setAccountUnavailable(true);
           setStatus("unauthenticated");
           setSessionMessage(
             removed
-              ? "Only customer accounts can access customer pages. Please sign in with a customer account."
-              : "This account is not a customer account. Browser storage could not be cleared; clear this site's session data before continuing.",
+              ? "This account is inactive and cannot access protected pages."
+              : "This account is inactive, and browser storage could not be cleared. Clear this site's session data before continuing.",
           );
           return;
         }
@@ -108,6 +116,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAccessToken(savedToken);
         setUser(profile);
         setSessionMessage(null);
+        setAccountUnavailable(false);
         setStatus("authenticated");
       } catch (error) {
         if (!active) {
@@ -118,15 +127,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const removed = removeStoredToken();
           setAccessToken(null);
           setUser(null);
+          const unavailable = error.status === 403;
+          setAccountUnavailable(unavailable);
           setStatus("unauthenticated");
           setSessionMessage(
-            removed
-              ? "Your session is expired or no longer authorized. Please sign in again."
-              : "Your session is no longer authorized, and browser storage could not be cleared. Clear this site's session data before continuing.",
+            unavailable
+              ? removed
+                ? "This account is inactive and cannot access protected pages."
+                : "This account is inactive, and browser storage could not be cleared. Clear this site's session data before continuing."
+              : removed
+                ? "Your session is expired or no longer authorized. Please sign in again."
+                : "Your session is no longer authorized, and browser storage could not be cleared. Clear this site's session data before continuing.",
           );
           return;
         }
 
+        setAccountUnavailable(false);
         setStatus("error");
         setSessionMessage(
           getAuthErrorMessage(
@@ -155,6 +171,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAccessToken(null);
     setUser(null);
     setSessionMessage(null);
+    setAccountUnavailable(false);
     setStatus("loading");
 
     try {
@@ -162,12 +179,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         accessToken: token,
       });
 
-      if (!profile) {
-        throw new Error("The backend did not return a customer profile.");
+      if (!profile || !isUserRole(profile.role)) {
+        throw new Error("The backend did not return a valid account profile.");
       }
 
-      if (profile.role !== "customer") {
-        throw new NonCustomerAccountError();
+      if (!profile.is_active) {
+        throw new Error("This account is inactive.");
       }
 
       try {
@@ -180,17 +197,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       setAccessToken(token);
       setUser(profile);
+      setAccountUnavailable(false);
       setStatus("authenticated");
       return profile;
     } catch (error) {
       const removed = removeStoredToken();
       setAccessToken(null);
       setUser(null);
+      const unavailable =
+        error instanceof ApiError && error.status === 403;
+      setAccountUnavailable(unavailable);
       setStatus("unauthenticated");
-      if (!removed) {
+      if (unavailable) {
+        setSessionMessage(
+          removed
+            ? "This account is inactive and cannot access protected pages."
+            : "This account is inactive, and browser storage could not be cleared. Clear this site's session data before continuing.",
+        );
+      } else if (!removed) {
         setSessionMessage(
           "The sign-in was not retained and browser storage could not be cleared. Clear this site's session data before continuing.",
         );
+      } else {
+        setSessionMessage(null);
       }
       throw error;
     }
@@ -200,6 +229,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const removed = removeStoredToken();
     setAccessToken(null);
     setUser(null);
+    setAccountUnavailable(false);
     setStatus("unauthenticated");
     setSessionMessage(
       removed
@@ -214,10 +244,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       status,
       user,
       sessionMessage,
+      accountUnavailable,
       signIn,
       signOut,
     }),
-    [accessToken, sessionMessage, signIn, signOut, status, user],
+    [
+      accessToken,
+      accountUnavailable,
+      sessionMessage,
+      signIn,
+      signOut,
+      status,
+      user,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

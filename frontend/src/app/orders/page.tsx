@@ -1,9 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth/auth-provider";
+import { CancelOrderButton } from "@/components/orders/cancel-order-button";
 import { SiteFooter } from "@/components/layout/site-footer";
 import { SiteHeader } from "@/components/layout/site-header";
 import { OrderSummary } from "@/components/orders/order-summary";
@@ -25,6 +32,8 @@ type OrderHistoryState =
   | { customerId: number; status: "loaded"; orders: OrderResponse[] }
   | { customerId: number; status: "error"; message: string };
 
+type OrdersTab = "active" | "cancelled";
+
 export default function OrdersPage() {
   const {
     accessToken,
@@ -39,6 +48,72 @@ export default function OrdersPage() {
     status: "loading",
   });
   const [reloadKey, setReloadKey] = useState(0);
+  const [selectedTab, setSelectedTab] = useState<OrdersTab>("active");
+  const activeTabRef = useRef<HTMLButtonElement>(null);
+  const cancelledTabRef = useRef<HTMLButtonElement>(null);
+  const refreshSequenceRef = useRef(0);
+
+  const refreshOrders = useCallback(async (cancelledOrder?: OrderResponse) => {
+    if (!accessToken || user?.role !== "customer") {
+      throw new Error("An authenticated customer session is required.");
+    }
+
+    const requestSequence = ++refreshSequenceRef.current;
+
+    if (cancelledOrder) {
+      setState((currentState) => {
+        if (
+          currentState.customerId !== user.id ||
+          currentState.status !== "loaded"
+        ) {
+          return currentState;
+        }
+
+        return {
+          ...currentState,
+          orders: currentState.orders.map((order) =>
+            order.id === cancelledOrder.id ? cancelledOrder : order,
+          ),
+        };
+      });
+    }
+
+    const orders = await getMyOrders(accessToken);
+    if (requestSequence !== refreshSequenceRef.current) {
+      return;
+    }
+
+    setState({
+      customerId: user.id,
+      status: "loaded",
+      orders,
+    });
+  }, [accessToken, user]);
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    let nextTab: OrdersTab | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      nextTab = selectedTab === "active" ? "cancelled" : "active";
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      nextTab = selectedTab === "active" ? "cancelled" : "active";
+    } else if (event.key === "Home") {
+      nextTab = "active";
+    } else if (event.key === "End") {
+      nextTab = "cancelled";
+    }
+
+    if (!nextTab) {
+      return;
+    }
+
+    event.preventDefault();
+    setSelectedTab(nextTab);
+    if (nextTab === "active") {
+      activeTabRef.current?.focus();
+    } else {
+      cancelledTabRef.current?.focus();
+    }
+  }
 
   useEffect(() => {
     if (authStatus === "unauthenticated") {
@@ -62,9 +137,13 @@ export default function OrdersPage() {
 
     const controller = new AbortController();
     const requestCustomerId = user.id;
+    const requestSequence = ++refreshSequenceRef.current;
     void getMyOrders(accessToken, controller.signal)
       .then((orders) => {
-        if (!controller.signal.aborted) {
+        if (
+          !controller.signal.aborted &&
+          requestSequence === refreshSequenceRef.current
+        ) {
           setState({
             customerId: requestCustomerId,
             status: "loaded",
@@ -73,7 +152,10 @@ export default function OrdersPage() {
         }
       })
       .catch((error: unknown) => {
-        if (controller.signal.aborted) {
+        if (
+          controller.signal.aborted ||
+          requestSequence !== refreshSequenceRef.current
+        ) {
           return;
         }
         if (error instanceof ApiError && error.status === 401) {
@@ -102,6 +184,12 @@ export default function OrdersPage() {
     state.customerId === (user?.id ?? null)
       ? state
       : { customerId: user?.id ?? null, status: "loading" as const };
+  const loadedOrders =
+    currentState.status === "loaded" ? currentState.orders : null;
+  const activeOrderCount =
+    loadedOrders?.filter((order) => order.status !== "cancelled").length ?? null;
+  const cancelledOrderCount =
+    loadedOrders?.filter((order) => order.status === "cancelled").length ?? null;
 
   let content;
   if (authStatus === "loading") {
@@ -135,14 +223,16 @@ export default function OrdersPage() {
   } else if (currentState.status === "loading") {
     content = (
       <Card className="p-7 sm:p-10">
-        <LoadingIndicator label="Loading your orders..." />
+        <LoadingIndicator
+          label={`Loading ${selectedTab} orders...`}
+        />
       </Card>
     );
   } else if (currentState.status === "error") {
     content = (
       <div className="grid gap-5">
         <ErrorState
-          title="Your orders could not be loaded"
+          title={`Your ${selectedTab} orders could not be loaded`}
           message={currentState.message}
         />
         <Button
@@ -160,38 +250,67 @@ export default function OrdersPage() {
         </Button>
       </div>
     );
-  } else if (currentState.orders.length === 0) {
-    content = (
-      <div className="grid gap-6">
-        <EmptyState
-          title="No orders yet"
-          description="Orders you place will appear here."
-        />
-        <Link
-          href="/products"
-          className="justify-self-start rounded-xl bg-brand px-5 py-3 text-sm font-semibold text-white hover:bg-brand-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-        >
-          Browse products
-        </Link>
-      </div>
-    );
   } else {
-    content = (
-      <div className="grid gap-6">
-        {currentState.orders.map((order) => (
-          <OrderSummary key={order.id} order={order} showShippingAddress={false}>
-            <Link
-              href={`/orders/${order.id}`}
-              aria-label={`View details for order ${order.id}`}
-              className="justify-self-start rounded-xl border border-border px-4 py-2.5 text-sm font-semibold text-foreground transition hover:border-brand hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-            >
-              View details
-            </Link>
-          </OrderSummary>
-        ))}
-      </div>
+    const visibleOrders = currentState.orders.filter((order) =>
+      selectedTab === "cancelled"
+        ? order.status === "cancelled"
+        : order.status !== "cancelled",
     );
+
+    if (visibleOrders.length === 0) {
+      content = (
+        <div className="grid gap-6">
+          <EmptyState
+            title={
+              selectedTab === "active"
+                ? "No active orders"
+                : "No cancelled orders"
+            }
+            description={
+              selectedTab === "active"
+                ? "Orders that have not been cancelled will appear here."
+                : "Cancelled orders will appear here."
+            }
+          />
+          {selectedTab === "active" ? (
+            <Link
+              href="/products"
+              className="justify-self-start rounded-xl bg-brand px-5 py-3 text-sm font-semibold text-white hover:bg-brand-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+            >
+              Browse products
+            </Link>
+          ) : null}
+        </div>
+      );
+    } else {
+      content = (
+        <div className="grid gap-6">
+          {visibleOrders.map((order) => (
+            <OrderSummary key={order.id} order={order} showShippingAddress={false}>
+              <div className="flex flex-col gap-3 sm:flex-row">
+                <Link
+                  href={`/orders/${order.id}`}
+                  aria-label={`View details for order ${order.id}`}
+                  className="inline-flex min-h-11 items-center justify-center self-start rounded-xl border border-border px-4 py-2.5 text-sm font-semibold text-foreground transition hover:border-brand hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                >
+                  View details
+                </Link>
+                <CancelOrderButton
+                  order={order}
+                  onRefreshOrder={refreshOrders}
+                />
+              </div>
+            </OrderSummary>
+          ))}
+        </div>
+      );
+    }
   }
+
+  const showOrdersTabs =
+    authStatus === "authenticated" &&
+    user?.role === "customer" &&
+    Boolean(accessToken);
 
   return (
     <>
@@ -209,7 +328,69 @@ export default function OrdersPage() {
               Your order history, with status and item details returned by NexCart.
             </p>
           </div>
-          {content}
+          {showOrdersTabs ? (
+            <div className="grid gap-5">
+              <div
+                aria-label="Order status"
+                className="flex w-full max-w-xl gap-2 rounded-2xl bg-soft p-2 sm:w-auto"
+                role="tablist"
+              >
+                <button
+                  ref={activeTabRef}
+                  id="active-orders-tab"
+                  aria-controls="orders-panel"
+                  aria-selected={selectedTab === "active"}
+                  className={`min-h-11 flex-1 rounded-xl px-4 py-2.5 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand sm:flex-none ${
+                    selectedTab === "active"
+                      ? "bg-brand text-white"
+                      : "text-foreground hover:bg-background"
+                  }`}
+                  onClick={() => setSelectedTab("active")}
+                  onKeyDown={handleTabKeyDown}
+                  role="tab"
+                  tabIndex={selectedTab === "active" ? 0 : -1}
+                  type="button"
+                >
+                  Active Orders
+                  {activeOrderCount !== null
+                    ? ` (${activeOrderCount})`
+                    : ""}
+                </button>
+                <button
+                  ref={cancelledTabRef}
+                  id="cancelled-orders-tab"
+                  aria-controls="orders-panel"
+                  aria-selected={selectedTab === "cancelled"}
+                  className={`min-h-11 flex-1 rounded-xl px-4 py-2.5 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand sm:flex-none ${
+                    selectedTab === "cancelled"
+                      ? "bg-brand text-white"
+                      : "text-foreground hover:bg-background"
+                  }`}
+                  onClick={() => setSelectedTab("cancelled")}
+                  onKeyDown={handleTabKeyDown}
+                  role="tab"
+                  tabIndex={selectedTab === "cancelled" ? 0 : -1}
+                  type="button"
+                >
+                  Cancelled Orders
+                  {cancelledOrderCount !== null
+                    ? ` (${cancelledOrderCount})`
+                    : ""}
+                </button>
+              </div>
+              <section
+                id="orders-panel"
+                aria-labelledby={`${selectedTab}-orders-tab`}
+                className="grid gap-5"
+                role="tabpanel"
+                tabIndex={0}
+              >
+                {content}
+              </section>
+            </div>
+          ) : (
+            content
+          )}
         </Container>
       </main>
       <SiteFooter />

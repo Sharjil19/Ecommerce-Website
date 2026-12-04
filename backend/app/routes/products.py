@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.core.dependencies import get_product_manager
+from app.core.product_eligibility import public_products_query
 from app.database import get_db
 from app.models import Product, User
 from app.schemas import ProductCreate, ProductUpdate, ProductResponse
@@ -66,7 +67,7 @@ def get_my_products(
 def get_products(
     db: Session = Depends(get_db)
 ):
-    return db.query(Product).all()
+    return public_products_query(db).all()
 
 
 # 3. Get product by ID
@@ -75,7 +76,11 @@ def get_product(
     product_id: int,
     db: Session = Depends(get_db)
 ):
-    product = db.get(Product, product_id)
+    product = (
+        public_products_query(db)
+        .filter(Product.id == product_id)
+        .first()
+    )
 
     if product is None:
         raise HTTPException(
@@ -94,30 +99,41 @@ def update_product(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_product_manager)
 ):
-    product = db.get(Product, product_id)
-
-    if product is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Product not found"
+    try:
+        product = (
+            db.query(Product)
+            .filter(Product.id == product_id)
+            .with_for_update()
+            .populate_existing()
+            .first()
         )
 
-    if current_user.role == "vendor":
-        if product.vendor_id != current_user.id:
+        if product is None:
             raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You can only update your own products"
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Product not found"
             )
 
-    update_data = product_data.model_dump(exclude_unset=True)
+        if current_user.role == "vendor":
+            if product.vendor_id != current_user.id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You can only update your own products"
+                )
 
-    for key, value in update_data.items():
-        setattr(product, key, value)
+        update_data = product_data.model_dump(exclude_unset=True)
 
-    db.commit()
-    db.refresh(product)
+        for key, value in update_data.items():
+            setattr(product, key, value)
 
-    return product
+        db.commit()
+        db.refresh(product)
+
+        return product
+
+    except Exception:
+        db.rollback()
+        raise
 
 
 # 5. Delete product

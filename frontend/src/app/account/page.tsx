@@ -12,6 +12,7 @@ import { Card } from "@/components/ui/card";
 import { Container } from "@/components/ui/container";
 import { ErrorState } from "@/components/ui/error-state";
 import { LoadingIndicator } from "@/components/ui/loading-indicator";
+import { getRoleHome } from "@/lib/auth/redirects";
 
 export default function AccountPage() {
   const router = useRouter();
@@ -21,8 +22,14 @@ export default function AccountPage() {
   useEffect(() => {
     if (status === "unauthenticated") {
       router.replace("/login");
+    } else if (
+      status === "authenticated" &&
+      user &&
+      user.role !== "customer"
+    ) {
+      router.replace(getRoleHome(user.role));
     }
-  }, [router, status]);
+  }, [router, status, user]);
 
   function handleSignOut() {
     clearRecentOrder();
@@ -55,7 +62,11 @@ export default function AccountPage() {
         </Link>
       </div>
     );
-  } else if (status === "unauthenticated" || !user) {
+  } else if (
+    status === "unauthenticated" ||
+    !user ||
+    user.role !== "customer"
+  ) {
     content = (
       <Card className="p-7 sm:p-10">
         <LoadingIndicator label="Taking you to login…" />

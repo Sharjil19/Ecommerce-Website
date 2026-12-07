@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AddToCartButton } from "@/components/cart/add-to-cart-button";
+import { ProductImage } from "@/components/products/product-image";
 import { Card } from "@/components/ui/card";
 import { formatProductPrice } from "@/lib/format-product-price";
 import type { ProductResponse } from "@/types/product";
@@ -12,27 +13,12 @@ export function ProductCard({ product }: { product: ProductResponse }) {
         aria-label={`View ${product.name} details`}
         className="group flex flex-1 flex-col focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-brand"
       >
-        <div
-          aria-hidden="true"
-          className="relative flex aspect-[4/3] items-center justify-center overflow-hidden bg-gradient-to-br from-soft via-white to-[#e0eee4]"
-        >
-          <span className="absolute -left-8 -top-8 h-32 w-32 rounded-full border-[18px] border-white/60" />
-          <span className="absolute -bottom-12 -right-8 h-40 w-40 rounded-full bg-[#d6eadc]/70" />
-          <svg
-            viewBox="0 0 64 64"
-            fill="none"
-            className="relative h-16 w-16 text-brand"
-            stroke="currentColor"
-            strokeWidth="1.7"
-          >
-            <path
-              d="m12 22 20-10 20 10v22L32 54 12 44V22Z"
-              strokeLinejoin="round"
-            />
-            <path d="m12 22 20 11 20-11M32 33v21" strokeLinejoin="round" />
-            <path d="m22 17 20 11" strokeLinecap="round" />
-          </svg>
-        </div>
+        <ProductImage
+          alt={product.name}
+          imageUrl={product.image_url}
+          sizes="(min-width: 1280px) 25vw, (min-width: 640px) 50vw, 100vw"
+          className="aspect-[4/3] w-full"
+        />
 
         <div className="flex flex-1 flex-col p-5">
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-brand">

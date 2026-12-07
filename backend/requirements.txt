@@ -5,6 +5,7 @@ argon2-cffi==25.1.0
 argon2-cffi-bindings==26.2.0
 cffi==2.1.1
 click==8.5.1
+cloudinary==1.44.1
 dnspython==2.9.2
 email-validator==2.4.0
 fastapi==0.165.0
@@ -12,6 +13,7 @@ h11==0.16.0
 httptools==0.9.0
 idna==3.20
 opentelemetry-api==1.45.2
+Pillow==11.3.0
 psycopg==3.3.9
 psycopg-binary==3.3.9
 pwdlib==0.4.2
@@ -24,6 +26,7 @@ PyYAML==6.0.4
 razorpay==2.0.1
 SQLAlchemy==2.1.9
 starlette==1.10.0
+python-multipart==0.0.20
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 tzdata==2026.6

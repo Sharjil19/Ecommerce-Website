@@ -53,12 +53,12 @@ export default function Home() {
                     →
                   </span>
                 </a>
-                <a
-                  href="#about"
+                <Link
+                  href="/about"
                   className="inline-flex min-h-12 items-center justify-center rounded-xl px-5 py-3 text-sm font-semibold text-foreground transition hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
                 >
                   Discover NexCart
-                </a>
+                </Link>
               </div>
               <p className="mt-5 text-sm text-muted">
                 A fresh foundation, with more to come.
@@ -153,12 +153,22 @@ export default function Home() {
                 A simpler starting point.
               </h2>
             </div>
-            <p className="max-w-2xl text-lg leading-8 text-muted">
-              This is the NexCart storefront foundation: a clear, welcoming
-              place to begin. Customer accounts, seller tools, and shopping
-              flows will be connected in future steps using the capabilities
-              available in the backend.
-            </p>
+            <div>
+              <p className="max-w-2xl text-lg leading-8 text-muted">
+                NexCart is building a thoughtful marketplace that brings
+                customers and independent sellers together through clear,
+                welcoming shopping experiences.
+              </p>
+              <Link
+                href="/about"
+                className="mt-5 inline-flex font-semibold text-brand hover:text-brand-dark focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand"
+              >
+                Read our story
+                <span aria-hidden="true" className="ml-2">
+                  →
+                </span>
+              </Link>
+            </div>
           </Container>
         </section>
       </main>

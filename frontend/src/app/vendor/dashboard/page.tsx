@@ -70,17 +70,24 @@ function ApprovedVendorDashboard() {
           Vendor dashboard
         </h1>
         <p className="mt-3 leading-7 text-muted">
-          Your account is active and approved. This onboarding milestone
-          provides your account and profile entry points; product and order
-          management screens are not included yet.
+          Your account is active and approved. Manage your product listings
+          from your vendor workspace.
         </p>
       </div>
-      <Link
-        href="/vendor/profile"
-        className="inline-flex min-h-11 items-center justify-center justify-self-start rounded-xl border border-border px-4 py-2.5 text-sm font-semibold text-foreground hover:bg-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-      >
-        View or edit vendor profile
-      </Link>
+      <div className="flex flex-wrap gap-3">
+        <Link
+          href="/vendor/products"
+          className="inline-flex min-h-11 items-center justify-center rounded-xl bg-brand px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+        >
+          Manage Products
+        </Link>
+        <Link
+          href="/vendor/profile"
+          className="inline-flex min-h-11 items-center justify-center rounded-xl border border-border px-4 py-2.5 text-sm font-semibold text-foreground hover:bg-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+        >
+          View or edit vendor profile
+        </Link>
+      </div>
     </Card>
   );
 }

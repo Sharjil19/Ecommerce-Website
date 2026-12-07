@@ -1,0 +1,3 @@
+ALTER TABLE products
+    ADD COLUMN IF NOT EXISTS image_url TEXT NULL,
+    ADD COLUMN IF NOT EXISTS image_public_id VARCHAR(255) NULL;

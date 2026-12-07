@@ -1,0 +1,1327 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "@/components/auth/auth-provider";
+import { ProductImage } from "@/components/products/product-image";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { LoadingIndicator } from "@/components/ui/loading-indicator";
+import {
+  decideAdminVendor,
+  getAdminApiErrorMessage,
+  getAdminCleanupJob,
+  getAdminCleanupJobs,
+  getAdminOrders,
+  getAdminVendors,
+  requeueAdminCleanupJob,
+  updateAdminOrderStatus,
+} from "@/lib/api/admin";
+import { getMyProducts } from "@/lib/api/products";
+import { formatProductPrice } from "@/lib/format-product-price";
+import type { CleanupJobResponse, CleanupJobStatus } from "@/types/admin";
+import type {
+  OrderResponse,
+  OrderStatusUpdate,
+} from "@/types/order";
+import type { ProductResponse } from "@/types/product";
+import type { AdminVendorResponse } from "@/types/vendor";
+
+type AdminSection = "overview" | "vendors" | "products" | "orders" | "cleanup";
+type AdminOrderStatus = OrderStatusUpdate["status"];
+
+type ResourceState<T> =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "ready"; data: T };
+
+const initialResource = <T,>(): ResourceState<T> => ({ status: "loading" });
+
+const sections: { id: AdminSection; label: string }[] = [
+  { id: "overview", label: "Overview" },
+  { id: "vendors", label: "Vendors" },
+  { id: "products", label: "Products" },
+  { id: "orders", label: "Orders" },
+  { id: "cleanup", label: "Image cleanup" },
+];
+
+const cleanupStatuses: { value: CleanupJobStatus | ""; label: string }[] = [
+  { value: "", label: "All statuses" },
+  { value: "pending", label: "Pending" },
+  { value: "processing", label: "Processing" },
+  { value: "completed", label: "Completed" },
+  { value: "failed", label: "Failed" },
+];
+
+const CLEANUP_JOBS_PAGE_SIZE = 50;
+
+function formatDate(value: string | null | undefined): string {
+  if (!value) {
+    return "Not available";
+  }
+
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "Not available"
+    : date.toLocaleString();
+}
+
+function formatStatus(status: string): string {
+  return status.replace(/_/g, " ");
+}
+
+function statusClass(status: string): string {
+  if (["approved", "active", "completed", "delivered", "paid"].includes(status)) {
+    return "bg-emerald-50 text-emerald-800";
+  }
+  if (["pending", "processing", "shipped"].includes(status)) {
+    return "bg-amber-50 text-amber-800";
+  }
+  if (["rejected", "inactive", "failed", "cancelled"].includes(status)) {
+    return "bg-red-50 text-red-800";
+  }
+  return "bg-soft text-muted";
+}
+
+function StatusBadge({ status }: { status: string }) {
+  return (
+    <span
+      className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold capitalize ${statusClass(status)}`}
+    >
+      {formatStatus(status)}
+    </span>
+  );
+}
+
+function formatOrderTransitions(order: OrderResponse): AdminOrderStatus[] {
+  if (order.status === "pending") {
+    if (order.payment_status === "paid") {
+      return ["processing"];
+    }
+    return order.customer_can_cancel ? ["cancelled"] : [];
+  }
+  if (order.status === "processing" && order.payment_status === "paid") {
+    return ["shipped"];
+  }
+  if (order.status === "shipped" && order.payment_status === "paid") {
+    return ["delivered"];
+  }
+  return [];
+}
+
+function StatCard({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+}) {
+  return (
+    <Card className="p-5">
+      <p className="text-sm font-medium text-muted">{label}</p>
+      <p className="mt-2 text-3xl font-semibold tracking-tight text-foreground">
+        {value}
+      </p>
+      <p className="mt-2 text-xs leading-5 text-muted">{detail}</p>
+    </Card>
+  );
+}
+
+export function AdminDashboard() {
+  const { accessToken, status: authStatus } = useAuth();
+  const [activeSection, setActiveSection] = useState<AdminSection>("overview");
+  const [reloadVersion, setReloadVersion] = useState(0);
+  const [vendors, setVendors] =
+    useState<ResourceState<AdminVendorResponse[]>>(initialResource);
+  const [products, setProducts] =
+    useState<ResourceState<ProductResponse[]>>(initialResource);
+  const [orders, setOrders] =
+    useState<ResourceState<OrderResponse[]>>(initialResource);
+  const [cleanupJobs, setCleanupJobs] =
+    useState<ResourceState<CleanupJobResponse[]>>(initialResource);
+  const [cleanupFilter, setCleanupFilter] =
+    useState<CleanupJobStatus | "">("");
+  const [cleanupReloadVersion, setCleanupReloadVersion] = useState(0);
+  const [cleanupOffset, setCleanupOffset] = useState(0);
+  const [hasMoreCleanupJobs, setHasMoreCleanupJobs] = useState(false);
+  const [loadingMoreJobs, setLoadingMoreJobs] = useState(false);
+  const [cleanupPaginationError, setCleanupPaginationError] = useState<
+    string | null
+  >(null);
+  const cleanupQueryVersionRef = useRef(0);
+  const cleanupPageRequestRef = useRef<AbortController | null>(null);
+  const [selectedCleanupJob, setSelectedCleanupJob] =
+    useState<CleanupJobResponse | null>(null);
+  const [loadingCleanupDetail, setLoadingCleanupDetail] = useState(false);
+  const [vendorActionId, setVendorActionId] = useState<number | null>(null);
+  const [orderActionId, setOrderActionId] = useState<number | null>(null);
+  const [cleanupAction, setCleanupAction] = useState<
+    number | null
+  >(null);
+  const [selectedOrderStatuses, setSelectedOrderStatuses] = useState<
+    Record<number, AdminOrderStatus | "">
+  >({});
+  const [vendorNotice, setVendorNotice] = useState<string | null>(null);
+  const [vendorError, setVendorError] = useState<string | null>(null);
+  const [orderNotice, setOrderNotice] = useState<string | null>(null);
+  const [orderError, setOrderError] = useState<string | null>(null);
+  const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
+  const [cleanupError, setCleanupError] = useState<string | null>(null);
+
+  const invalidateCleanupPagination = useCallback(() => {
+    cleanupQueryVersionRef.current += 1;
+    cleanupPageRequestRef.current?.abort();
+    cleanupPageRequestRef.current = null;
+    setCleanupOffset(0);
+    setHasMoreCleanupJobs(false);
+    setLoadingMoreJobs(false);
+    setCleanupPaginationError(null);
+  }, []);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated" || !accessToken) {
+      return;
+    }
+
+    const controller = new AbortController();
+    void Promise.allSettled([
+      getAdminVendors(accessToken, controller.signal),
+      getMyProducts(accessToken, controller.signal),
+      getAdminOrders(accessToken, controller.signal),
+    ]).then(([vendorResult, productResult, orderResult]) => {
+      if (controller.signal.aborted) {
+        return;
+      }
+
+      setVendors(
+        vendorResult.status === "fulfilled"
+          ? { status: "ready", data: vendorResult.value }
+          : {
+              status: "error",
+              message: getAdminApiErrorMessage(vendorResult.reason),
+            },
+      );
+      setProducts(
+        productResult.status === "fulfilled"
+          ? { status: "ready", data: productResult.value }
+          : {
+              status: "error",
+              message: getAdminApiErrorMessage(productResult.reason),
+            },
+      );
+      setOrders(
+        orderResult.status === "fulfilled"
+          ? { status: "ready", data: orderResult.value }
+          : {
+              status: "error",
+              message: getAdminApiErrorMessage(orderResult.reason),
+            },
+      );
+    });
+
+    return () => controller.abort();
+  }, [accessToken, authStatus, reloadVersion]);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated" || !accessToken) {
+      return;
+    }
+
+    const requestVersion = cleanupQueryVersionRef.current + 1;
+    cleanupQueryVersionRef.current = requestVersion;
+    const controller = new AbortController();
+
+    void getAdminCleanupJobs(accessToken, {
+      limit: CLEANUP_JOBS_PAGE_SIZE,
+      offset: 0,
+      status: cleanupFilter || undefined,
+      signal: controller.signal,
+    })
+      .then((data) => {
+        if (
+          !controller.signal.aborted &&
+          cleanupQueryVersionRef.current === requestVersion
+        ) {
+          setCleanupJobs({ status: "ready", data });
+          setCleanupOffset(data.length);
+          setHasMoreCleanupJobs(data.length === CLEANUP_JOBS_PAGE_SIZE);
+        }
+      })
+      .catch((error: unknown) => {
+        if (
+          !controller.signal.aborted &&
+          cleanupQueryVersionRef.current === requestVersion
+        ) {
+          setCleanupJobs({
+            status: "error",
+            message: getAdminApiErrorMessage(error),
+          });
+        }
+      });
+
+    return () => {
+      controller.abort();
+      if (cleanupQueryVersionRef.current === requestVersion) {
+        cleanupQueryVersionRef.current += 1;
+      }
+      cleanupPageRequestRef.current?.abort();
+      cleanupPageRequestRef.current = null;
+    };
+  }, [accessToken, authStatus, cleanupFilter, cleanupReloadVersion]);
+
+  const pendingVendorCount = useMemo(
+    () =>
+      vendors.status === "ready"
+        ? vendors.data.filter((vendor) => vendor.vendor_status === "pending")
+            .length
+        : null,
+    [vendors],
+  );
+
+  const refreshDashboard = useCallback(() => {
+    setVendors({ status: "loading" });
+    setProducts({ status: "loading" });
+    setOrders({ status: "loading" });
+    setCleanupJobs({ status: "loading" });
+    invalidateCleanupPagination();
+    setSelectedCleanupJob(null);
+    setReloadVersion((version) => version + 1);
+    setCleanupReloadVersion((version) => version + 1);
+    setVendorNotice(null);
+    setVendorError(null);
+    setOrderNotice(null);
+    setOrderError(null);
+    setCleanupNotice(null);
+    setCleanupError(null);
+  }, [invalidateCleanupPagination]);
+
+  function handleCleanupFilterChange(value: CleanupJobStatus | "") {
+    invalidateCleanupPagination();
+    setCleanupJobs({ status: "loading" });
+    setSelectedCleanupJob(null);
+    setCleanupFilter(value);
+  }
+
+  async function handleVendorDecision(
+    vendor: AdminVendorResponse,
+    decision: "approve" | "reject",
+  ) {
+    if (!accessToken) {
+      setVendorError("Your administrator session is no longer available.");
+      return;
+    }
+
+    setVendorActionId(vendor.id);
+    setVendorNotice(null);
+    setVendorError(null);
+    try {
+      const updatedVendor = await decideAdminVendor(
+        accessToken,
+        vendor.id,
+        decision,
+      );
+      setVendors((current) =>
+        current.status === "ready"
+          ? {
+              status: "ready",
+              data: current.data.map((item) =>
+                item.id === updatedVendor.id ? updatedVendor : item,
+              ),
+            }
+          : current,
+      );
+      setVendorNotice(
+        `${updatedVendor.full_name} was ${decision === "approve" ? "approved" : "rejected"}.`,
+      );
+    } catch (error) {
+      setVendorError(getAdminApiErrorMessage(error));
+    } finally {
+      setVendorActionId(null);
+    }
+  }
+
+  async function handleOrderStatusUpdate(orderId: number) {
+    if (!accessToken) {
+      setOrderError("Your administrator session is no longer available.");
+      return;
+    }
+
+    const nextStatus = selectedOrderStatuses[orderId];
+    if (!nextStatus) {
+      setOrderError("Choose an available next status before saving.");
+      return;
+    }
+
+    setOrderActionId(orderId);
+    setOrderNotice(null);
+    setOrderError(null);
+    try {
+      const updatedOrder = await updateAdminOrderStatus(accessToken, orderId, {
+        status: nextStatus,
+      });
+      setOrders((current) =>
+        current.status === "ready"
+          ? {
+              status: "ready",
+              data: current.data.map((item) =>
+                item.id === updatedOrder.id ? updatedOrder : item,
+              ),
+            }
+          : current,
+      );
+      setSelectedOrderStatuses((current) => ({
+        ...current,
+        [orderId]: "",
+      }));
+      setOrderNotice(`Order #${orderId} was updated to ${nextStatus}.`);
+    } catch (error) {
+      setOrderError(getAdminApiErrorMessage(error));
+    } finally {
+      setOrderActionId(null);
+    }
+  }
+
+  async function handleLoadMoreCleanupJobs() {
+    if (
+      !accessToken ||
+      cleanupJobs.status !== "ready" ||
+      !hasMoreCleanupJobs ||
+      cleanupPageRequestRef.current
+    ) {
+      return;
+    }
+
+    const requestVersion = cleanupQueryVersionRef.current;
+    const requestOffset = cleanupOffset;
+    const controller = new AbortController();
+    cleanupPageRequestRef.current = controller;
+    setLoadingMoreJobs(true);
+    setCleanupPaginationError(null);
+    try {
+      const nextPage = await getAdminCleanupJobs(accessToken, {
+        limit: CLEANUP_JOBS_PAGE_SIZE,
+        offset: requestOffset,
+        status: cleanupFilter || undefined,
+        signal: controller.signal,
+      });
+      if (
+        controller.signal.aborted ||
+        cleanupQueryVersionRef.current !== requestVersion
+      ) {
+        return;
+      }
+
+      setCleanupJobs((current) => {
+        if (current.status !== "ready") {
+          return current;
+        }
+
+        const existingIds = new Set(current.data.map((job) => job.id));
+        const uniquePage = nextPage.filter((job) => {
+          if (existingIds.has(job.id)) {
+            return false;
+          }
+          existingIds.add(job.id);
+          return true;
+        });
+
+        return {
+          status: "ready",
+          data: [...current.data, ...uniquePage],
+        };
+      });
+      setCleanupOffset(requestOffset + nextPage.length);
+      setHasMoreCleanupJobs(nextPage.length === CLEANUP_JOBS_PAGE_SIZE);
+    } catch (error) {
+      if (
+        !controller.signal.aborted &&
+        cleanupQueryVersionRef.current === requestVersion
+      ) {
+        setCleanupPaginationError(getAdminApiErrorMessage(error));
+      }
+    } finally {
+      if (cleanupPageRequestRef.current === controller) {
+        cleanupPageRequestRef.current = null;
+        if (cleanupQueryVersionRef.current === requestVersion) {
+          setLoadingMoreJobs(false);
+        }
+      }
+    }
+  }
+
+  async function handleCleanupDetail(jobId: number) {
+    if (!accessToken) {
+      setCleanupError("Your administrator session is no longer available.");
+      return;
+    }
+
+    setLoadingCleanupDetail(true);
+    setCleanupError(null);
+    try {
+      setSelectedCleanupJob(await getAdminCleanupJob(accessToken, jobId));
+    } catch (error) {
+      setCleanupError(getAdminApiErrorMessage(error));
+    } finally {
+      setLoadingCleanupDetail(false);
+    }
+  }
+
+  async function handleRequeueCleanupJob(job: CleanupJobResponse) {
+    if (!accessToken) {
+      setCleanupError("Your administrator session is no longer available.");
+      return;
+    }
+    if (
+      job.status !== "failed" ||
+      job.attempt_count < 8 ||
+      job.manual_requeue_count >= 3
+    ) {
+      setCleanupError(
+        "Only exhausted failed jobs within the manual requeue limit can be requeued.",
+      );
+      return;
+    }
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(
+        `Requeue exhausted cleanup job #${job.id}? This records the action in the audit history.`,
+      )
+    ) {
+      return;
+    }
+
+    setCleanupAction(job.id);
+    setCleanupNotice(null);
+    setCleanupError(null);
+    try {
+      const updatedJob = await requeueAdminCleanupJob(accessToken, job.id);
+      invalidateCleanupPagination();
+      setSelectedCleanupJob(updatedJob);
+      setCleanupJobs({ status: "loading" });
+      setCleanupNotice(`Cleanup job #${job.id} was requeued.`);
+      setCleanupReloadVersion((version) => version + 1);
+    } catch (error) {
+      setCleanupError(getAdminApiErrorMessage(error));
+    } finally {
+      setCleanupAction(null);
+    }
+  }
+
+  const mainLoadErrors = [vendors, products, orders].filter(
+    (resource) => resource.status === "error",
+  ).length;
+
+  return (
+    <div className="w-full space-y-8">
+      <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-sm font-semibold uppercase tracking-[0.16em] text-brand">
+            Platform administration
+          </p>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+            Admin dashboard
+          </h1>
+          <p className="mt-3 max-w-2xl text-sm leading-6 text-muted sm:text-base">
+            Review vendors, products and orders, and monitor persistent product
+            image cleanup.
+          </p>
+        </div>
+        <Button
+          onClick={refreshDashboard}
+          variant="outline"
+          aria-label="Refresh admin dashboard data"
+        >
+          Refresh data
+        </Button>
+      </header>
+
+      <nav
+        aria-label="Admin sections"
+        className="-mx-1 flex gap-2 overflow-x-auto border-b border-border px-1 pb-3"
+        role="tablist"
+      >
+        {sections.map((section) => (
+          <button
+            key={section.id}
+            id={`admin-tab-${section.id}`}
+            aria-controls={`admin-panel-${section.id}`}
+            aria-selected={activeSection === section.id}
+            className={`min-h-11 shrink-0 rounded-xl px-4 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand ${
+              activeSection === section.id
+                ? "bg-brand text-white"
+                : "text-muted hover:bg-soft hover:text-foreground"
+            }`}
+            onClick={() => setActiveSection(section.id)}
+            role="tab"
+            type="button"
+          >
+            {section.label}
+          </button>
+        ))}
+      </nav>
+
+      <section
+        id={`admin-panel-${activeSection}`}
+        aria-labelledby={`admin-tab-${activeSection}`}
+        role="tabpanel"
+        className="space-y-6"
+      >
+        {activeSection === "overview" && (
+          <OverviewSection
+            vendors={vendors}
+            products={products}
+            orders={orders}
+            pendingVendorCount={pendingVendorCount}
+            errorCount={mainLoadErrors}
+            onSelect={setActiveSection}
+          />
+        )}
+        {activeSection === "vendors" && (
+          <VendorsSection
+            vendors={vendors}
+            actionId={vendorActionId}
+            notice={vendorNotice}
+            error={vendorError}
+            onDecision={handleVendorDecision}
+          />
+        )}
+        {activeSection === "products" && (
+          <ProductsSection products={products} />
+        )}
+        {activeSection === "orders" && (
+          <OrdersSection
+            orders={orders}
+            actionId={orderActionId}
+            selectedStatuses={selectedOrderStatuses}
+            notice={orderNotice}
+            error={orderError}
+            onStatusSelect={(id, value) =>
+              setSelectedOrderStatuses((current) => ({
+                ...current,
+                [id]: value,
+              }))
+            }
+            onUpdate={handleOrderStatusUpdate}
+          />
+        )}
+        {activeSection === "cleanup" && (
+          <CleanupSection
+            jobs={cleanupJobs}
+            hasMore={hasMoreCleanupJobs}
+            filter={cleanupFilter}
+            selectedJob={selectedCleanupJob}
+            loadingDetail={loadingCleanupDetail}
+            loadingMore={loadingMoreJobs}
+            paginationError={cleanupPaginationError}
+            action={cleanupAction}
+            notice={cleanupNotice}
+            error={cleanupError}
+            onFilterChange={handleCleanupFilterChange}
+            onLoadMore={handleLoadMoreCleanupJobs}
+            onSelectJob={handleCleanupDetail}
+            onRequeue={handleRequeueCleanupJob}
+          />
+        )}
+      </section>
+    </div>
+  );
+}
+
+function OverviewSection({
+  vendors,
+  products,
+  orders,
+  pendingVendorCount,
+  errorCount,
+  onSelect,
+}: {
+  vendors: ResourceState<AdminVendorResponse[]>;
+  products: ResourceState<ProductResponse[]>;
+  orders: ResourceState<OrderResponse[]>;
+  pendingVendorCount: number | null;
+  errorCount: number;
+  onSelect: (section: AdminSection) => void;
+}) {
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-xl font-semibold text-foreground">
+          Platform overview
+        </h2>
+        <p className="mt-1 text-sm text-muted">
+          Counts are derived from the available admin-authorized list APIs.
+        </p>
+      </div>
+      {errorCount > 0 && (
+        <ErrorState
+          title="Some dashboard data is unavailable"
+          message="One or more management lists could not be loaded. Open the relevant section or refresh the dashboard to retry."
+        />
+      )}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label="Vendors"
+          value={vendors.status === "ready" ? String(vendors.data.length) : "-"}
+          detail={
+            vendors.status === "ready"
+              ? `${pendingVendorCount ?? 0} pending approval`
+              : vendors.status === "loading"
+                ? "Loading available data"
+                : "Unavailable"
+          }
+        />
+        <StatCard
+          label="Products"
+          value={
+            products.status === "ready" ? String(products.data.length) : "-"
+          }
+          detail="All products returned by the admin product API"
+        />
+        <StatCard
+          label="Orders"
+          value={orders.status === "ready" ? String(orders.data.length) : "-"}
+          detail="Orders returned by the admin order API"
+        />
+        <StatCard
+          label="Vendor approvals"
+          value={pendingVendorCount === null ? "-" : String(pendingVendorCount)}
+          detail="Vendors awaiting an administrator decision"
+        />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        {[
+          {
+            id: "vendors" as const,
+            title: "Vendor management",
+            description:
+              "Review pending accounts and inspect vendor approval status.",
+          },
+          {
+            id: "products" as const,
+            title: "Product catalog",
+            description:
+              "Inspect platform product details and persistent image previews.",
+          },
+          {
+            id: "orders" as const,
+            title: "Order management",
+            description:
+              "Review order contents and use eligible status transitions.",
+          },
+          {
+            id: "cleanup" as const,
+            title: "Product image cleanup",
+            description:
+              "Inspect cleanup jobs, review audit history and requeue exhausted jobs.",
+          },
+        ].map((item) => (
+          <Card key={item.id} className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="font-semibold text-foreground">{item.title}</h3>
+              <p className="mt-1 max-w-xl text-sm leading-6 text-muted">
+                {item.description}
+              </p>
+            </div>
+            <Button
+              className="shrink-0"
+              onClick={() => onSelect(item.id)}
+              variant="outline"
+            >
+              Open section
+            </Button>
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function VendorsSection({
+  vendors,
+  actionId,
+  notice,
+  error,
+  onDecision,
+}: {
+  vendors: ResourceState<AdminVendorResponse[]>;
+  actionId: number | null;
+  notice: string | null;
+  error: string | null;
+  onDecision: (
+    vendor: AdminVendorResponse,
+    decision: "approve" | "reject",
+  ) => void;
+}) {
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-xl font-semibold text-foreground">
+          Vendor management
+        </h2>
+        <p className="mt-1 text-sm text-muted">
+          Approval decisions are available only for vendors whose status is
+          pending. The backend remains authoritative for each decision.
+        </p>
+      </div>
+      {notice && (
+        <p className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-900" role="status">
+          {notice}
+        </p>
+      )}
+      {error && <ErrorState title="Vendor action failed" message={error} />}
+      {vendors.status === "loading" && (
+        <LoadingIndicator label="Loading vendors..." />
+      )}
+      {vendors.status === "error" && (
+        <ErrorState title="Could not load vendors" message={vendors.message} />
+      )}
+      {vendors.status === "ready" && vendors.data.length === 0 && (
+        <EmptyState
+          title="No vendors found"
+          description="Vendor accounts returned by the platform will appear here."
+        />
+      )}
+      {vendors.status === "ready" && vendors.data.length > 0 && (
+        <div className="space-y-3">
+          {vendors.data.map((vendor) => {
+            const profile = vendor.vendor_profile;
+            const businessDescription = profile?.business_description;
+            const vendorStatus = vendor.vendor_status ?? "unknown";
+            const isPending = vendor.vendor_status === "pending";
+            return (
+              <Card
+                key={vendor.id}
+                className="flex flex-col gap-5 p-5 lg:flex-row lg:items-center lg:justify-between"
+              >
+                <div className="min-w-0 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-semibold text-foreground">
+                      {profile?.business_name || vendor.full_name}
+                    </h3>
+                    <StatusBadge status={vendorStatus} />
+                    {!vendor.is_active && <StatusBadge status="inactive" />}
+                  </div>
+                  <p className="break-all text-sm text-muted">
+                    {vendor.full_name} | {vendor.email}
+                  </p>
+                  {typeof businessDescription === "string" &&
+                    businessDescription.length > 0 && (
+                    <p className="max-w-3xl text-sm leading-6 text-muted">
+                      {businessDescription}
+                    </p>
+                  )}
+                  {profile && (
+                    <p className="text-xs text-muted">
+                      Vendor #{vendor.id} | Joined {formatDate(vendor.created_at)}
+                    </p>
+                  )}
+                </div>
+                {isPending && (
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <Button
+                      disabled={actionId !== null}
+                      onClick={() => onDecision(vendor, "approve")}
+                    >
+                      {actionId === vendor.id ? "Saving..." : "Approve vendor"}
+                    </Button>
+                    <Button
+                      disabled={actionId !== null}
+                      onClick={() => onDecision(vendor, "reject")}
+                      variant="outline"
+                    >
+                      {actionId === vendor.id ? "Saving..." : "Reject vendor"}
+                    </Button>
+                  </div>
+                )}
+              </Card>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ProductsSection({
+  products,
+}: {
+  products: ResourceState<ProductResponse[]>;
+}) {
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-xl font-semibold text-foreground">
+          Platform products
+        </h2>
+        <p className="mt-1 text-sm text-muted">
+          Read-only product inspection. Product deletion and modification are
+          intentionally not available in this dashboard.
+        </p>
+      </div>
+      {products.status === "loading" && (
+        <LoadingIndicator label="Loading products..." />
+      )}
+      {products.status === "error" && (
+        <ErrorState
+          title="Could not load products"
+          message={products.message}
+        />
+      )}
+      {products.status === "ready" && products.data.length === 0 && (
+        <EmptyState
+          title="No products found"
+          description="The admin product endpoint returned no products."
+        />
+      )}
+      {products.status === "ready" && products.data.length > 0 && (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {products.data.map((product) => (
+            <Card key={product.id} className="overflow-hidden">
+              <ProductImage
+                alt={product.name}
+                className="aspect-[4/3]"
+                imageUrl={product.image_url}
+                sizes="(min-width: 1280px) 30vw, (min-width: 640px) 45vw, 100vw"
+              />
+              <div className="space-y-3 p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <h3 className="font-semibold text-foreground">
+                    {product.name}
+                  </h3>
+                  <span className="shrink-0 text-sm font-semibold text-brand">
+                    {formatProductPrice(Number(product.price))}
+                  </span>
+                </div>
+                <p className="text-sm text-muted">{product.category}</p>
+                {product.description && (
+                  <p className="line-clamp-3 text-sm leading-6 text-muted">
+                    {product.description}
+                  </p>
+                )}
+                <p className="text-xs text-muted">
+                  Product #{product.id} | Vendor{" "}
+                  {product.vendor_id === null ? "unassigned" : `#${product.vendor_id}`}{" "}
+                  | Stock {product.stock}
+                </p>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function OrdersSection({
+  orders,
+  actionId,
+  selectedStatuses,
+  notice,
+  error,
+  onStatusSelect,
+  onUpdate,
+}: {
+  orders: ResourceState<OrderResponse[]>;
+  actionId: number | null;
+  selectedStatuses: Record<number, AdminOrderStatus | "">;
+  notice: string | null;
+  error: string | null;
+  onStatusSelect: (orderId: number, status: AdminOrderStatus | "") => void;
+  onUpdate: (orderId: number) => void;
+}) {
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-xl font-semibold text-foreground">
+          Order management
+        </h2>
+        <p className="mt-1 text-sm text-muted">
+          Available status changes reflect the order and payment fields
+          returned by the API. The backend validates every transition.
+        </p>
+      </div>
+      {notice && (
+        <p className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-900" role="status">
+          {notice}
+        </p>
+      )}
+      {error && <ErrorState title="Order update failed" message={error} />}
+      {orders.status === "loading" && (
+        <LoadingIndicator label="Loading orders..." />
+      )}
+      {orders.status === "error" && (
+        <ErrorState title="Could not load orders" message={orders.message} />
+      )}
+      {orders.status === "ready" && orders.data.length === 0 && (
+        <EmptyState
+          title="No orders found"
+          description="Orders returned by the platform admin endpoint will appear here."
+        />
+      )}
+      {orders.status === "ready" && orders.data.length > 0 && (
+        <div className="space-y-4">
+          {orders.data.map((order) => {
+            const transitions = formatOrderTransitions(order);
+            const selectedStatus = selectedStatuses[order.id] ?? "";
+            return (
+              <Card key={order.id} className="space-y-5 p-5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <h3 className="font-semibold text-foreground">
+                      Order #{order.id}
+                    </h3>
+                    <p className="mt-1 text-sm text-muted">
+                      Placed {formatDate(order.created_at)} | Customer #
+                      {order.user_id}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <StatusBadge status={order.status} />
+                    <StatusBadge status={order.payment_status} />
+                  </div>
+                </div>
+                <div className="grid gap-5 lg:grid-cols-[1fr_auto]">
+                  <div className="space-y-2">
+                    <h4 className="text-sm font-semibold text-foreground">
+                      Items
+                    </h4>
+                    {order.items.length === 0 ? (
+                      <p className="text-sm text-muted">
+                        No order items were returned.
+                      </p>
+                    ) : (
+                      <ul className="space-y-2">
+                        {order.items.map((item) => (
+                          <li
+                            key={item.id}
+                            className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-sm"
+                          >
+                            <span className="text-foreground">
+                              {item.product_name} x {item.quantity}
+                            </span>
+                            <span className="text-muted">
+                              {formatProductPrice(Number(item.line_total))}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <p className="break-words pt-2 text-xs leading-5 text-muted">
+                      Shipping address: {order.shipping_address}
+                    </p>
+                  </div>
+                  <div className="flex flex-col gap-3 border-t border-border pt-4 lg:min-w-64 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-sm text-muted">Order total</span>
+                      <span className="font-semibold text-foreground">
+                        {formatProductPrice(Number(order.total_amount))}
+                      </span>
+                    </div>
+                    <label
+                      className="text-sm font-medium text-foreground"
+                      htmlFor={`order-status-${order.id}`}
+                    >
+                      Update status
+                    </label>
+                    <select
+                      id={`order-status-${order.id}`}
+                      className="min-h-11 rounded-xl border border-border bg-white px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-60"
+                      disabled={transitions.length === 0 || actionId !== null}
+                      onChange={(event) =>
+                        onStatusSelect(
+                          order.id,
+                          event.target.value as AdminOrderStatus | "",
+                        )
+                      }
+                      value={selectedStatus}
+                    >
+                      <option value="">No change</option>
+                      {transitions.map((nextStatus) => (
+                        <option key={nextStatus} value={nextStatus}>
+                          {formatStatus(nextStatus)}
+                        </option>
+                      ))}
+                    </select>
+                    {transitions.length === 0 ? (
+                      <p className="text-xs leading-5 text-muted">
+                        No safe status transition is available for this order.
+                      </p>
+                    ) : (
+                      <Button
+                        disabled={!selectedStatus || actionId !== null}
+                        onClick={() => onUpdate(order.id)}
+                      >
+                        {actionId === order.id ? "Updating..." : "Save status"}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CleanupSection({
+  jobs,
+  hasMore,
+  filter,
+  selectedJob,
+  loadingDetail,
+  loadingMore,
+  paginationError,
+  action,
+  notice,
+  error,
+  onFilterChange,
+  onLoadMore,
+  onSelectJob,
+  onRequeue,
+}: {
+  jobs: ResourceState<CleanupJobResponse[]>;
+  hasMore: boolean;
+  filter: CleanupJobStatus | "";
+  selectedJob: CleanupJobResponse | null;
+  loadingDetail: boolean;
+  loadingMore: boolean;
+  paginationError: string | null;
+  action: number | null;
+  notice: string | null;
+  error: string | null;
+  onFilterChange: (status: CleanupJobStatus | "") => void;
+  onLoadMore: () => void;
+  onSelectJob: (jobId: number) => void;
+  onRequeue: (job: CleanupJobResponse) => void;
+}) {
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <h2 className="text-xl font-semibold text-foreground">
+            Product image cleanup
+          </h2>
+          <p className="mt-1 max-w-3xl text-sm leading-6 text-muted">
+            Inspect the durable cleanup queue and requeue exhausted failures.
+            Retry processing is bounded by the backend and never bypasses its
+            reference checks.
+          </p>
+        </div>
+      </div>
+      {notice && (
+        <p className="rounded-xl bg-emerald-50 px-4 py-3 text-sm leading-6 text-emerald-900" role="status">
+          {notice}
+        </p>
+      )}
+      {error && <ErrorState title="Cleanup operation failed" message={error} />}
+      <div className="max-w-xs">
+        <label
+          className="mb-2 block text-sm font-medium text-foreground"
+          htmlFor="cleanup-status-filter"
+        >
+          Filter jobs
+        </label>
+        <select
+          id="cleanup-status-filter"
+          className="min-h-11 w-full rounded-xl border border-border bg-white px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+          onChange={(event) =>
+            onFilterChange(event.target.value as CleanupJobStatus | "")
+          }
+          value={filter}
+        >
+          {cleanupStatuses.map((status) => (
+            <option key={status.value || "all"} value={status.value}>
+              {status.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      {jobs.status === "loading" && (
+        <LoadingIndicator label="Loading image cleanup jobs..." />
+      )}
+      {jobs.status === "error" && (
+        <ErrorState title="Could not load cleanup jobs" message={jobs.message} />
+      )}
+      {jobs.status === "ready" && jobs.data.length === 0 && (
+        <EmptyState
+          title="No cleanup jobs found"
+          description="No jobs match the selected status filter."
+        />
+      )}
+      {jobs.status === "ready" && jobs.data.length > 0 && (
+        <div className="space-y-3">
+          {jobs.data.map((job) => (
+            <Card
+              key={job.id}
+              className="flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between"
+            >
+              <div className="min-w-0 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-semibold text-foreground">
+                    Cleanup job #{job.id}
+                  </h3>
+                  <StatusBadge status={job.status} />
+                </div>
+                <p className="break-all font-mono text-xs text-muted">
+                  {job.public_id}
+                </p>
+                <p className="text-sm text-muted">
+                  Attempts: {job.attempt_count} | Manual requeues:{" "}
+                  {job.manual_requeue_count} | Created {formatDate(job.created_at)}
+                </p>
+                {job.last_error_code && (
+                  <p className="text-xs text-muted">
+                    Last safe error code: {job.last_error_code}
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  disabled={loadingDetail}
+                  onClick={() => onSelectJob(job.id)}
+                  variant="outline"
+                >
+                  {loadingDetail ? "Loading..." : "View details"}
+                </Button>
+                {job.status === "failed" &&
+                  job.attempt_count >= 8 &&
+                  job.manual_requeue_count < 3 && (
+                    <Button
+                      disabled={action !== null}
+                      onClick={() => onRequeue(job)}
+                    >
+                      {action === job.id ? "Requeueing..." : "Requeue job"}
+                    </Button>
+                  )}
+              </div>
+            </Card>
+          ))}
+          {paginationError && (
+            <ErrorState title="Could not load more jobs" message={paginationError} />
+          )}
+          {hasMore && (
+            <div className="flex justify-center">
+              <Button
+                disabled={loadingMore}
+                onClick={onLoadMore}
+                variant="outline"
+              >
+                {loadingMore ? "Loading..." : "Load more jobs"}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      {loadingDetail && <LoadingIndicator label="Loading cleanup job details..." />}
+      {selectedJob && (
+        <CleanupJobDetails
+          job={selectedJob}
+          onRequeue={() => onRequeue(selectedJob)}
+          action={action}
+        />
+      )}
+    </div>
+  );
+}
+
+function CleanupJobDetails({
+  job,
+  onRequeue,
+  action,
+}: {
+  job: CleanupJobResponse;
+  onRequeue: () => void;
+  action: number | null;
+}) {
+  const canRequeue =
+    job.status === "failed" &&
+    job.attempt_count >= 8 &&
+    job.manual_requeue_count < 3;
+
+  return (
+    <Card className="space-y-5 border-brand/20 p-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h3 className="text-lg font-semibold text-foreground">
+            Cleanup job #{job.id} details
+          </h3>
+          <p className="mt-1 break-all font-mono text-xs text-muted">
+            {job.public_id}
+          </p>
+        </div>
+        <StatusBadge status={job.status} />
+      </div>
+      <dl className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
+        <DetailField label="Attempts" value={String(job.attempt_count)} />
+        <DetailField
+          label="Manual requeues"
+          value={String(job.manual_requeue_count)}
+        />
+        <DetailField
+          label="Last safe error code"
+          value={job.last_error_code ?? "None"}
+        />
+        <DetailField
+          label="Next attempt"
+          value={formatDate(job.next_attempt_at)}
+        />
+        <DetailField
+          label="Lease expires"
+          value={formatDate(job.lease_expires_at)}
+        />
+        <DetailField
+          label="Completed"
+          value={formatDate(job.completed_at)}
+        />
+      </dl>
+      <div>
+        <h4 className="font-semibold text-foreground">Requeue audit history</h4>
+        {job.requeue_history.length === 0 ? (
+          <p className="mt-2 text-sm text-muted">
+            No manual requeue actions are recorded.
+          </p>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {job.requeue_history.map((entry, index) => (
+              <li
+                key={`${entry.requeued_at}-${index}`}
+                className="rounded-xl bg-soft/60 px-4 py-3 text-sm"
+              >
+                <p className="font-medium text-foreground">
+                  Requeued {formatDate(entry.requeued_at)}
+                </p>
+                <p className="mt-1 text-xs leading-5 text-muted">
+                  Administrator{" "}
+                  {entry.admin_user_id === null
+                    ? "unavailable"
+                    : `#${entry.admin_user_id}`}{" "}
+                  | Previous attempts {entry.previous_attempt_count} | Previous
+                  error {entry.previous_error_code ?? "none"}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {canRequeue && (
+        <Button disabled={action !== null} onClick={onRequeue}>
+          {action === job.id ? "Requeueing..." : "Requeue exhausted job"}
+        </Button>
+      )}
+    </Card>
+  );
+}
+
+function DetailField({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-xs font-medium text-muted">{label}</dt>
+      <dd className="mt-1 break-words font-medium text-foreground">{value}</dd>
+    </div>
+  );
+}

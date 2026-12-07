@@ -14,6 +14,10 @@ export interface ApiCallOptions {
   signal?: AbortSignal;
 }
 
+export interface ApiUploadOptions extends ApiCallOptions {
+  onUploadProgress?: (percentage: number) => void;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly detail: unknown;
@@ -133,6 +137,104 @@ async function request<T>(
   return responseData as T | undefined;
 }
 
+async function upload<T>(
+  path: string,
+  body: FormData,
+  options: ApiUploadOptions = {},
+): Promise<T | undefined> {
+  const { accessToken, headers: requestHeaders, onUploadProgress, signal } =
+    options;
+  const headers = new Headers(requestHeaders);
+  headers.set("Accept", "application/json");
+
+  if (accessToken) {
+    headers.set("Authorization", `Bearer ${accessToken}`);
+  }
+
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  const url = `${getApiBaseUrl()}${normalizedPath}`;
+
+  return new Promise<T | undefined>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+
+    const cleanup = () => {
+      signal?.removeEventListener("abort", abortRequest);
+    };
+    const abortRequest = () => xhr.abort();
+
+    if (signal?.aborted) {
+      reject(new DOMException("The request was aborted.", "AbortError"));
+      return;
+    }
+
+    xhr.open("POST", url);
+    headers.forEach((value, name) => xhr.setRequestHeader(name, value));
+    xhr.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable) {
+        onUploadProgress?.(
+          Math.min(100, Math.round((event.loaded / event.total) * 100)),
+        );
+      }
+    });
+    xhr.addEventListener("load", () => {
+      cleanup();
+
+      const responseText = xhr.responseText;
+      const contentType = xhr.getResponseHeader("content-type") ?? "";
+      let responseData: unknown;
+
+      if (responseText) {
+        if (contentType.toLowerCase().includes("json")) {
+          try {
+            responseData = JSON.parse(responseText) as unknown;
+          } catch {
+            reject(
+              new ApiError(
+                xhr.status,
+                undefined,
+                "The API returned an invalid JSON response.",
+              ),
+            );
+            return;
+          }
+        } else {
+          responseData = responseText;
+        }
+      }
+
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const detail =
+          typeof responseData === "object" &&
+          responseData !== null &&
+          "detail" in responseData
+            ? responseData.detail
+            : responseData;
+
+        reject(
+          new ApiError(
+            xhr.status,
+            detail,
+            getErrorMessage(detail, xhr.statusText),
+          ),
+        );
+        return;
+      }
+
+      resolve(responseData as T | undefined);
+    });
+    xhr.addEventListener("error", () => {
+      cleanup();
+      reject(new TypeError("Could not reach the API service."));
+    });
+    xhr.addEventListener("abort", () => {
+      cleanup();
+      reject(new DOMException("The request was aborted.", "AbortError"));
+    });
+    signal?.addEventListener("abort", abortRequest, { once: true });
+    xhr.send(body);
+  });
+}
+
 export const apiClient = {
   request,
   get<T>(path: string, options?: ApiCallOptions) {
@@ -149,5 +251,8 @@ export const apiClient = {
   },
   delete<T>(path: string, options?: ApiRequestOptions) {
     return request<T>(path, { ...options, method: "DELETE" });
+  },
+  postForm<T>(path: string, body: FormData, options?: ApiUploadOptions) {
+    return upload<T>(path, body, options);
   },
 };

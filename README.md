@@ -27,7 +27,7 @@ The E-Commerce Website is a web-based platform designed to allow customers to br
 ### Vendor
 - Register and log in.
 - Manage vendor profiles.
-- Add, update, and delete products.
+- Add and update own products, including product images.
 - Manage inventory.
 - View and process customer orders.
 
@@ -52,6 +52,32 @@ The E-Commerce Website is a web-based platform designed to allow customers to br
 
 
 python
+## Product image storage
+
+Product image uploads are handled by the FastAPI backend and stored in
+Cloudinary. Configure `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and
+`CLOUDINARY_API_SECRET` in the backend runtime environment only. Do not expose
+these settings to the frontend.
+
+Before deploying the image schema, take and verify a database backup, then
+apply the additive migrations in order:
+
+1. `backend/migrations/2026_12_07_add_product_image_fields.sql` adds nullable
+   image URL and Cloudinary public ID columns.
+2. `backend/migrations/2026_12_07_add_product_image_cleanup_outbox.sql` adds
+   the cleanup outbox table.
+3. `backend/migrations/2026_12_07_add_product_image_cleanup_requeue_audit.sql`
+   adds bounded manual-requeue tracking and the admin audit history table.
+
+Neither migration is applied automatically. Existing product records are not
+modified by these migrations. An active admin can inspect cleanup jobs with
+`GET /products/image-cleanups`, inspect one job and its requeue history with
+`GET /products/image-cleanups/{job_id}`, trigger one bounded batch of due jobs
+with `POST /products/image-cleanups/retry`, and explicitly requeue an exhausted
+job with `POST /products/image-cleanups/{job_id}/requeue`. Automatic attempts
+are limited to eight per cycle; manual requeues are audited and limited to
+three per job. Exhausted jobs remain recorded for operator review.
+
 ## 5. Core Features
 
 1. User Registration and Login

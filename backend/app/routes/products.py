@@ -1,17 +1,116 @@
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from datetime import datetime, timezone
+from typing import Literal
+
+from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, UploadFile, status
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from app.core.dependencies import get_product_manager
+from app.core.dependencies import (
+    get_approved_vendor,
+    get_current_admin,
+    get_product_manager,
+)
+from app.core.product_image_cleanup import (
+    MAX_CLEANUP_ATTEMPTS,
+    MAX_MANUAL_REQUEUES,
+    enqueue_product_image_cleanup,
+    process_pending_product_image_cleanups,
+)
+from app.core.product_image_operations import (
+    ProductImagePersistenceError,
+    cleanup_uploaded_image_or_enqueue,
+    process_product_image_cleanup_job,
+    persist_product_image_removal,
+    persist_product_image_replacement,
+    record_orphaned_upload,
+)
+from app.core.product_image_storage import (
+    CloudinaryConfigurationError,
+    InvalidProductImageError,
+    MAX_PRODUCT_IMAGE_BYTES,
+    ProductImageStorageError,
+    upload_product_image,
+    validate_product_image,
+)
 from app.core.product_eligibility import public_products_query
 from app.database import get_db
-from app.models import Product, User
-from app.schemas import ProductCreate, ProductUpdate, ProductResponse
+from app.models import (
+    Product,
+    ProductImageCleanup,
+    ProductImageCleanupRequeueAudit,
+    User,
+)
+from app.schemas import (
+    ProductCreate,
+    ProductImageCleanupJobResponse,
+    ProductImageCleanupRetryResponse,
+    ProductImageOperationResponse,
+    ProductResponse,
+    ProductUpdate,
+)
 
 
 router = APIRouter(
     prefix="/products",
     tags=["Products"]
 )
+
+CLEANUP_ERROR_CODES = {
+    "CloudinaryConfigurationError",
+    "ProductImageStorageError",
+    "reference_check_failed",
+    "referenced_by_product",
+    "manually_requeued",
+    "attempts_exhausted_after_lease",
+}
+
+
+def _cleanup_job_response(
+    job: ProductImageCleanup,
+    requeue_history: list[ProductImageCleanupRequeueAudit],
+) -> dict:
+    return {
+        "id": job.id,
+        "public_id": job.public_id,
+        "status": job.status,
+        "attempt_count": job.attempt_count,
+        "manual_requeue_count": job.manual_requeue_count,
+        "last_error_code": (
+            job.last_error
+            if job.last_error in CLEANUP_ERROR_CODES
+            else "unknown_error"
+            if job.last_error
+            else None
+        ),
+        "next_attempt_at": job.next_attempt_at,
+        "lease_expires_at": job.lease_expires_at,
+        "created_at": job.created_at,
+        "updated_at": job.updated_at,
+        "completed_at": job.completed_at,
+        "requeue_history": [
+            {
+                "admin_user_id": audit.admin_user_id,
+                "previous_attempt_count": audit.previous_attempt_count,
+                "previous_error_code": audit.previous_error_code,
+                "requeued_at": audit.requeued_at,
+            }
+            for audit in requeue_history
+        ],
+    }
+
+
+def _get_cleanup_requeue_history(
+    db: Session,
+    cleanup_job_id: int,
+) -> list[ProductImageCleanupRequeueAudit]:
+    return (
+        db.query(ProductImageCleanupRequeueAudit)
+        .filter(
+            ProductImageCleanupRequeueAudit.cleanup_job_id == cleanup_job_id
+        )
+        .order_by(ProductImageCleanupRequeueAudit.requeued_at)
+        .all()
+    )
 
 
 # 1. Create a product
@@ -61,6 +160,331 @@ def get_my_products(
     return db.query(Product).filter(
         Product.vendor_id == current_user.id
     ).all()
+
+
+def _assert_active_approved_vendor(
+    db: Session,
+    current_vendor: User,
+    *,
+    for_update: bool,
+) -> None:
+    query = (
+        db.query(User)
+        .filter(User.id == current_vendor.id)
+        .populate_existing()
+    )
+    if for_update:
+        query = query.with_for_update()
+    vendor = query.first()
+
+    if (
+        vendor is None
+        or vendor.role != "vendor"
+        or not vendor.is_active
+        or vendor.vendor_status != "approved"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="An active, approved vendor account is required",
+        )
+
+
+def _get_owned_vendor_product(
+    db: Session,
+    product_id: int,
+    current_vendor: User,
+    *,
+    for_update: bool = True,
+) -> Product:
+    _assert_active_approved_vendor(
+        db,
+        current_vendor,
+        for_update=for_update,
+    )
+    query = db.query(Product).filter(Product.id == product_id)
+    if for_update:
+        query = query.with_for_update()
+    product = query.populate_existing().first()
+
+    if product is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Product not found",
+        )
+
+    if product.vendor_id != current_vendor.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only manage images for your own products",
+        )
+
+    return product
+
+
+@router.post(
+    "/image-cleanups/retry",
+    response_model=ProductImageCleanupRetryResponse,
+)
+def retry_product_image_cleanups(
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(get_current_admin),
+):
+    result = process_pending_product_image_cleanups(db)
+    return {
+        "claimed": result.claimed,
+        "deleted": result.deleted,
+        "retrying": result.retrying,
+        "failed": result.failed,
+        "deferred_referenced": result.deferred_referenced,
+    }
+
+
+@router.get(
+    "/image-cleanups",
+    response_model=list[ProductImageCleanupJobResponse],
+)
+def list_product_image_cleanup_jobs(
+    status_filter: Literal[
+        "pending",
+        "processing",
+        "completed",
+        "failed",
+    ] | None = Query(default=None, alias="status"),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(get_current_admin),
+):
+    query = db.query(ProductImageCleanup)
+    if status_filter is not None:
+        query = query.filter(ProductImageCleanup.status == status_filter)
+    jobs = (
+        query.order_by(
+            ProductImageCleanup.created_at.desc(),
+            ProductImageCleanup.id.desc(),
+        )
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    job_ids = [job.id for job in jobs]
+    audits = (
+        db.query(ProductImageCleanupRequeueAudit)
+        .filter(
+            ProductImageCleanupRequeueAudit.cleanup_job_id.in_(job_ids)
+        )
+        .order_by(ProductImageCleanupRequeueAudit.requeued_at)
+        .all()
+        if job_ids
+        else []
+    )
+    histories: dict[int, list[ProductImageCleanupRequeueAudit]] = {}
+    for audit in audits:
+        histories.setdefault(audit.cleanup_job_id, []).append(audit)
+    return [
+        _cleanup_job_response(job, histories.get(job.id, []))
+        for job in jobs
+    ]
+
+
+@router.get(
+    "/image-cleanups/{cleanup_job_id}",
+    response_model=ProductImageCleanupJobResponse,
+)
+def get_product_image_cleanup_job(
+    cleanup_job_id: int = Path(ge=1),
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(get_current_admin),
+):
+    job = db.get(ProductImageCleanup, cleanup_job_id)
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Cleanup job not found",
+        )
+    return _cleanup_job_response(
+        job,
+        _get_cleanup_requeue_history(db, cleanup_job_id),
+    )
+
+
+@router.post(
+    "/image-cleanups/{cleanup_job_id}/requeue",
+    response_model=ProductImageCleanupJobResponse,
+)
+def requeue_failed_product_image_cleanup(
+    cleanup_job_id: int = Path(ge=1),
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(get_current_admin),
+):
+    job = (
+        db.query(ProductImageCleanup)
+        .filter(ProductImageCleanup.id == cleanup_job_id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Cleanup job not found",
+        )
+    if (
+        job.status != "failed"
+        or job.attempt_count < MAX_CLEANUP_ATTEMPTS
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only exhausted failed cleanup jobs can be requeued",
+        )
+    if job.manual_requeue_count >= MAX_MANUAL_REQUEUES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The cleanup job has reached its manual requeue limit",
+        )
+
+    now = datetime.now(timezone.utc)
+    audit = ProductImageCleanupRequeueAudit(
+        cleanup_job_id=job.id,
+        admin_user_id=current_admin.id,
+        previous_attempt_count=job.attempt_count,
+        previous_error_code=(
+            job.last_error
+            if job.last_error in CLEANUP_ERROR_CODES
+            else "unknown_error"
+            if job.last_error
+            else None
+        ),
+        requeued_at=now,
+    )
+    job.status = "pending"
+    job.attempt_count = 0
+    job.manual_requeue_count += 1
+    job.last_error = "manually_requeued"
+    job.next_attempt_at = now
+    job.lease_token = None
+    job.lease_expires_at = None
+    job.completed_at = None
+    job.updated_at = now
+    db.add(audit)
+
+    try:
+        db.commit()
+    except SQLAlchemyError as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Cleanup job could not be requeued. Try again later.",
+        ) from error
+
+    db.refresh(job)
+    return _cleanup_job_response(
+        job,
+        _get_cleanup_requeue_history(db, job.id),
+    )
+
+
+@router.post(
+    "/{product_id}/image",
+    response_model=ProductImageOperationResponse,
+)
+def upload_product_image_for_vendor(
+    product_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_vendor: User = Depends(get_approved_vendor),
+):
+    _get_owned_vendor_product(
+        db,
+        product_id,
+        current_vendor,
+        for_update=False,
+    )
+    db.rollback()
+    image_data = file.file.read(MAX_PRODUCT_IMAGE_BYTES + 1)
+
+    try:
+        validate_product_image(image_data)
+        stored_image = upload_product_image(image_data)
+    except InvalidProductImageError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(error),
+        ) from error
+    except CloudinaryConfigurationError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(error),
+        ) from error
+    except ProductImageStorageError as error:
+        if error.orphaned_public_id:
+            cleanup_recorded = record_orphaned_upload(
+                db,
+                error.orphaned_public_id,
+                error,
+            )
+            detail = (
+                "Cloudinary upload failed; cleanup is queued for retry."
+                if cleanup_recorded
+                else (
+                    "Cloudinary upload failed and cleanup could not be "
+                    "recorded. Contact support."
+                )
+            )
+        else:
+            detail = str(error)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=detail,
+        ) from error
+
+    try:
+        product = _get_owned_vendor_product(db, product_id, current_vendor)
+    except HTTPException:
+        db.rollback()
+        cleanup_uploaded_image_or_enqueue(db, stored_image.public_id)
+        raise
+
+    try:
+        operation = persist_product_image_replacement(
+            db,
+            product,
+            stored_image,
+        )
+    except ProductImagePersistenceError as error:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(error),
+        ) from error
+
+    return {
+        "product": operation.product,
+        "cleanup_warning": operation.cleanup_warning,
+    }
+
+
+@router.delete(
+    "/{product_id}/image",
+    response_model=ProductImageOperationResponse,
+)
+def remove_product_image_for_vendor(
+    product_id: int,
+    db: Session = Depends(get_db),
+    current_vendor: User = Depends(get_approved_vendor),
+):
+    product = _get_owned_vendor_product(db, product_id, current_vendor)
+    try:
+        operation = persist_product_image_removal(db, product)
+    except ProductImagePersistenceError as error:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(error),
+        ) from error
+
+    return {
+        "product": operation.product,
+        "cleanup_warning": operation.cleanup_warning,
+    }
 
 
 @router.get("", response_model=list[ProductResponse])
@@ -143,7 +567,13 @@ def delete_product(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_product_manager)
 ):
-    product = db.get(Product, product_id)
+    product = (
+        db.query(Product)
+        .filter(Product.id == product_id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
 
     if product is None:
         raise HTTPException(
@@ -158,7 +588,29 @@ def delete_product(
                 detail="You can only delete your own products"
             )
 
-    db.delete(product)
-    db.commit()
+    cleanup_job = None
+    cleanup_warning = None
+    try:
+        if product.image_public_id:
+            cleanup_job = enqueue_product_image_cleanup(
+                db,
+                product.image_public_id,
+            )
+        elif product.image_url:
+            cleanup_warning = (
+                "The product was deleted, but its image could not be queued "
+                "for cleanup because its storage ID was unavailable."
+            )
+        db.delete(product)
+        db.commit()
+    except (SQLAlchemyError, ValueError):
+        db.rollback()
+        raise
 
-    return {"message": "Product deleted successfully"}
+    if cleanup_job is not None:
+        cleanup_warning = process_product_image_cleanup_job(db, cleanup_job.id)
+
+    return {
+        "message": "Product deleted successfully",
+        "cleanup_warning": cleanup_warning,
+    }

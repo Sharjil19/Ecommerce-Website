@@ -10,7 +10,6 @@ load_dotenv()
 
 TEST_MODE_ERROR = "Razorpay TEST MODE is not configured"
 
-
 def _get_test_mode_credentials() -> tuple[str, str]:
     key_id = os.getenv("RAZORPAY_KEY_ID")
     key_secret = os.getenv("RAZORPAY_KEY_SECRET")

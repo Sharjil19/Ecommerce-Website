@@ -4,7 +4,7 @@ import { Container } from "@/components/ui/container";
 const footerLinks = [
   { href: "/#top", label: "Home" },
   { href: "/products", label: "Products" },
-  { href: "/#about", label: "About NexCart" },
+  { href: "/about", label: "About NexCart" },
 ];
 
 export function SiteFooter() {

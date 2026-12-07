@@ -8,6 +8,7 @@ from app.routes import vendors
 from app.routes import admin
 from app.routes import cart
 from app.routes import orders
+from app.routes import refunds
 from app.routes import payments
 
 
@@ -15,7 +16,18 @@ from app.database import Base, engine
 from app import models
 
 
-Base.metadata.create_all(bind=engine)
+Base.metadata.create_all(
+    bind=engine,
+    tables=[
+        table
+        for table in Base.metadata.tables.values()
+        if table.name
+        not in {
+            models.ProductImageCleanup.__tablename__,
+            models.ProductImageCleanupRequeueAudit.__tablename__,
+        }
+    ],
+)
 
 # Initialize FastAPI application
 app = FastAPI(
@@ -45,6 +57,7 @@ app.include_router(admin.router)
 app.include_router(cart.router)
 app.include_router(orders.router)
 app.include_router(payments.router)
+app.include_router(refunds.router)
 
 # Root endpoint
 @app.get("/")

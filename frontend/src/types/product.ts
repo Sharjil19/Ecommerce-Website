@@ -18,4 +18,10 @@ export interface ProductResponse extends ProductCreate {
   id: number;
   vendor_id: number | null;
   stock: number;
+  image_url?: string | null;
+}
+
+export interface ProductImageOperationResponse {
+  product: ProductResponse;
+  cleanup_warning: string | null;
 }

@@ -25,7 +25,45 @@ class ProductUpdate(BaseModel):
 class ProductResponse(ProductCreate):
     id: int
     vendor_id: Optional[int] = None
+    image_url: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)
+
+
+class ProductImageOperationResponse(BaseModel):
+    product: ProductResponse
+    cleanup_warning: Optional[str] = None
+
+
+class ProductImageCleanupRetryResponse(BaseModel):
+    claimed: int
+    deleted: int
+    retrying: int
+    failed: int
+    deferred_referenced: int
+
+
+class ProductImageCleanupRequeueAuditResponse(BaseModel):
+    admin_user_id: Optional[int] = None
+    previous_attempt_count: int
+    previous_error_code: Optional[str] = None
+    requeued_at: datetime
+
+
+class ProductImageCleanupJobResponse(BaseModel):
+    id: int
+    public_id: str
+    status: Literal["pending", "processing", "completed", "failed"]
+    attempt_count: int
+    manual_requeue_count: int
+    last_error_code: Optional[str] = None
+    next_attempt_at: datetime
+    lease_expires_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime
+    completed_at: Optional[datetime] = None
+    requeue_history: list[ProductImageCleanupRequeueAuditResponse] = Field(
+        default_factory=list
+    )
 
 
 class UserRegister(BaseModel):
@@ -161,6 +199,43 @@ class OrderItemResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class OrderRefundResponse(BaseModel):
+    payment_id: str
+    razorpay_refund_id: Optional[str] = None
+    amount: int
+    captured_amount: int
+    currency: str
+    status: Literal["pending", "processed", "failed", "unknown"]
+    created_at: datetime
+    updated_at: datetime
+    processed_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PaymentRefundAuditResponse(BaseModel):
+    id: int
+    event_type: str
+    previous_status: Optional[str] = None
+    new_status: Optional[str] = None
+    admin_user_id: Optional[int] = None
+    error_code: Optional[str] = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AdminPaymentRefundResponse(OrderRefundResponse):
+    id: int
+    order_id: int
+    initiated_by_admin_id: Optional[int] = None
+    last_error_code: Optional[str] = None
+    last_checked_at: Optional[datetime] = None
+    audit_history: list[PaymentRefundAuditResponse] = Field(
+        default_factory=list
+    )
+
+
 class OrderResponse(BaseModel):
     id: int
     user_id: int
@@ -170,7 +245,10 @@ class OrderResponse(BaseModel):
     payment_status: str
     customer_can_cancel: bool
     created_at: datetime
+    has_payment_session: bool
+    razorpay_payment_id: Optional[str] = None
     items: list[OrderItemResponse]
+    refund: Optional[OrderRefundResponse] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -217,3 +295,16 @@ class PaymentVerificationResponse(BaseModel):
     payment_status: str
     razorpay_payment_id: str
     message: str
+
+
+class PaymentStatusResponse(BaseModel):
+    order_id: int
+    state: Literal[
+        "not_initiated",
+        "pending",
+        "authorized",
+        "failed",
+        "captured",
+        "unknown",
+    ]
+    payment_status: str

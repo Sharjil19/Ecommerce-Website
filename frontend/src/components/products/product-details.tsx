@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AddToCartButton } from "@/components/cart/add-to-cart-button";
+import { ProductImage } from "@/components/products/product-image";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -120,26 +121,13 @@ export function ProductDetails({ productId }: { productId: string }) {
 
   return (
     <div className="grid gap-8 lg:grid-cols-[minmax(0,1.1fr)_minmax(18rem,0.9fr)]">
-      <Card className="flex min-h-72 items-center justify-center overflow-hidden rounded-3xl bg-gradient-to-br from-soft via-white to-[#e0eee4] p-10">
-        <div
-          aria-hidden="true"
-          className="relative flex h-48 w-48 items-center justify-center rounded-full border-[24px] border-white/70 bg-[#dceee2]/70"
-        >
-          <svg
-            viewBox="0 0 64 64"
-            fill="none"
-            className="h-20 w-20 text-brand"
-            stroke="currentColor"
-            strokeWidth="1.7"
-          >
-            <path
-              d="m12 22 20-10 20 10v22L32 54 12 44V22Z"
-              strokeLinejoin="round"
-            />
-            <path d="m12 22 20 11 20-11M32 33v21" strokeLinejoin="round" />
-            <path d="m22 17 20 11" strokeLinecap="round" />
-          </svg>
-        </div>
+      <Card className="overflow-hidden rounded-3xl p-0">
+        <ProductImage
+          alt={product.name}
+          imageUrl={product.image_url}
+          sizes="(min-width: 1024px) 55vw, 100vw"
+          className="h-full min-h-72 w-full"
+        />
       </Card>
 
       <div className="flex flex-col items-start">

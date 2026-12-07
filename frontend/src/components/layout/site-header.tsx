@@ -13,13 +13,13 @@ const customerNavigation = [
   { href: "/#top", label: "Home" },
   { href: "/products", label: "Products" },
   { href: "/cart", label: "Shopping cart" },
-  { href: "/#about", label: "About" },
+  { href: "/about", label: "About" },
 ];
 
 const publicNavigation = [
   { href: "/#top", label: "Home" },
   { href: "/products", label: "Products" },
-  { href: "/#about", label: "About" },
+  { href: "/about", label: "About" },
 ];
 
 export function SiteHeader() {
@@ -46,6 +46,9 @@ export function SiteHeader() {
                 ? "Vendor dashboard"
                 : "Vendor status",
           },
+          ...(user?.is_active && user.vendor_status === "approved"
+            ? [{ href: "/vendor/products", label: "Manage Products" }]
+            : []),
           { href: "/vendor/profile", label: "Vendor profile" },
         ]
       : isAdmin

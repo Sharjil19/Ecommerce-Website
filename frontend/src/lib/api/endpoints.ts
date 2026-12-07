@@ -11,7 +11,20 @@ export const VENDOR_ENDPOINTS = {
 
 export const PRODUCT_ENDPOINTS = {
   list: "/products",
+  mine: "/products/my",
+  create: "/products/",
   byId: (productId: number) => `/products/${productId}`,
+  image: (productId: number) => `/products/${productId}/image`,
+} as const;
+
+export const ADMIN_ENDPOINTS = {
+  vendors: "/admin/vendors",
+  vendorDecision: (vendorId: number, decision: "approve" | "reject") =>
+    `/admin/vendors/${vendorId}/${decision}`,
+  cleanupJobs: "/products/image-cleanups",
+  cleanupJob: (jobId: number) => `/products/image-cleanups/${jobId}`,
+  requeueCleanupJob: (jobId: number) =>
+    `/products/image-cleanups/${jobId}/requeue`,
 } as const;
 
 export const CART_ENDPOINTS = {
@@ -25,6 +38,8 @@ export const ORDER_ENDPOINTS = {
   mine: "/orders/my",
   byId: (orderId: number) => `/orders/${orderId}`,
   cancel: (orderId: number) => `/orders/${orderId}/cancel`,
+  adminAll: "/orders/admin/all",
+  adminStatus: (orderId: number) => `/orders/admin/${orderId}/status`,
 } as const;
 
 export const PAYMENT_ENDPOINTS = {

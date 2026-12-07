@@ -4,6 +4,8 @@ from sqlalchemy import (
     DateTime,
     func,
     Column,
+    CheckConstraint,
+    Index,
     Integer,
     String,
     Text,
@@ -31,6 +33,10 @@ class Product(Base):
 
     category = Column(String(100), nullable=False)
 
+    image_url = Column(Text, nullable=True)
+
+    image_public_id = Column(String(255), nullable=True)
+
     # Link product to its vendor
     vendor_id = Column(
         Integer,
@@ -48,6 +54,89 @@ class Product(Base):
     cart_items = relationship(
     "CartItem",
     back_populates="product"
+    )
+
+
+class ProductImageCleanup(Base):
+    __tablename__ = "product_image_cleanup_jobs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'processing', 'completed', 'failed')",
+            name="ck_product_image_cleanup_status",
+        ),
+        CheckConstraint(
+            "attempt_count >= 0",
+            name="ck_product_image_cleanup_attempt_count",
+        ),
+        CheckConstraint(
+            "manual_requeue_count >= 0",
+            name="ck_product_image_cleanup_manual_requeues",
+        ),
+        Index(
+            "ix_product_image_cleanup_due",
+            "status",
+            "next_attempt_at",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    public_id = Column(String(255), nullable=False, unique=True)
+    status = Column(String(20), nullable=False, default="pending")
+    attempt_count = Column(Integer, nullable=False, default=0)
+    manual_requeue_count = Column(Integer, nullable=False, default=0)
+    last_error = Column(Text, nullable=True)
+    next_attempt_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    lease_token = Column(String(36), nullable=True)
+    lease_expires_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class ProductImageCleanupRequeueAudit(Base):
+    __tablename__ = "product_image_cleanup_requeue_audits"
+    __table_args__ = (
+        CheckConstraint(
+            "previous_attempt_count >= 0",
+            name="ck_product_image_cleanup_requeue_previous_attempts",
+        ),
+        Index(
+            "ix_product_image_cleanup_requeue_job_time",
+            "cleanup_job_id",
+            "requeued_at",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    cleanup_job_id = Column(
+        Integer,
+        ForeignKey("product_image_cleanup_jobs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    admin_user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    previous_attempt_count = Column(Integer, nullable=False)
+    previous_error_code = Column(String(64), nullable=True)
+    requeued_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
     )
 
 
@@ -265,7 +354,6 @@ class Order(Base):
         nullable=False
     )
 
-
     razorpay_order_id = Column(
         String(100),
         nullable=True,
@@ -297,6 +385,12 @@ class Order(Base):
         cascade="all, delete-orphan"
     )
 
+    refund_operation = relationship(
+        "PaymentRefund",
+        back_populates="order",
+        uselist=False
+    )
+
     @property
     def customer_can_cancel(self) -> bool:
         return (
@@ -304,6 +398,10 @@ class Order(Base):
             and self.payment_status == "pending"
             and self.razorpay_order_id is None
         )
+
+    @property
+    def has_payment_session(self) -> bool:
+        return self.razorpay_order_id is not None
 
 
 class OrderItem(Base):
@@ -337,3 +435,108 @@ class OrderItem(Base):
         "Order",
         back_populates="items"
     )
+
+
+class PaymentRefund(Base):
+    __tablename__ = "payment_refunds"
+    __table_args__ = (
+        CheckConstraint(
+            "amount > 0",
+            name="ck_payment_refunds_amount_positive",
+        ),
+        CheckConstraint(
+            "captured_amount > 0",
+            name="ck_payment_refunds_captured_amount_positive",
+        ),
+        CheckConstraint(
+            "currency = 'INR'",
+            name="ck_payment_refunds_currency_inr",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'processed', 'failed', 'unknown')",
+            name="ck_payment_refunds_status",
+        ),
+        Index(
+            "ix_payment_refunds_status_updated",
+            "status",
+            "updated_at",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    order_id = Column(
+        Integer,
+        ForeignKey("orders.id", ondelete="RESTRICT"),
+        nullable=False,
+        unique=True,
+    )
+    payment_id = Column(String(100), nullable=False, unique=True)
+    razorpay_refund_id = Column(String(100), nullable=True, unique=True)
+    amount = Column(Integer, nullable=False)
+    captured_amount = Column(Integer, nullable=False)
+    currency = Column(String(3), nullable=False, default="INR")
+    status = Column(String(16), nullable=False, default="pending")
+    idempotency_key = Column(String(64), nullable=False, unique=True)
+    receipt = Column(String(64), nullable=False, unique=True)
+    request_body = Column(Text, nullable=False)
+    initiated_by_admin_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    last_error_code = Column(String(64), nullable=True)
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+    provider_created_at = Column(DateTime(timezone=True), nullable=True)
+    last_checked_at = Column(DateTime(timezone=True), nullable=True)
+    processed_at = Column(DateTime(timezone=True), nullable=True)
+
+    order = relationship("Order", back_populates="refund_operation")
+    audit_history = relationship(
+        "PaymentRefundAudit",
+        back_populates="refund",
+        order_by="PaymentRefundAudit.id",
+    )
+
+
+class PaymentRefundAudit(Base):
+    __tablename__ = "payment_refund_audits"
+    __table_args__ = (
+        Index(
+            "ix_payment_refund_audits_refund_time",
+            "refund_id",
+            "created_at",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    refund_id = Column(
+        Integer,
+        ForeignKey("payment_refunds.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    event_type = Column(String(40), nullable=False)
+    previous_status = Column(String(16), nullable=True)
+    new_status = Column(String(16), nullable=True)
+    admin_user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    error_code = Column(String(64), nullable=True)
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+    refund = relationship("PaymentRefund", back_populates="audit_history")

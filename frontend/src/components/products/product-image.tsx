@@ -1,0 +1,62 @@
+"use client";
+
+import Image from "next/image";
+import { useState } from "react";
+
+interface ProductImageProps {
+  imageUrl: string | null | undefined;
+  alt: string;
+  className?: string;
+  sizes?: string;
+  unoptimized?: boolean;
+}
+
+export function ProductImage({
+  imageUrl,
+  alt,
+  className = "",
+  sizes = "100vw",
+  unoptimized = false,
+}: ProductImageProps) {
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
+  const visibleImageUrl =
+    imageUrl && imageUrl !== failedImageUrl ? imageUrl : null;
+
+  return (
+    <div
+      className={`relative flex items-center justify-center overflow-hidden bg-gradient-to-br from-soft via-white to-[#e0eee4] ${className}`}
+    >
+      {visibleImageUrl ? (
+        <Image
+          alt={alt}
+          className="object-cover"
+          fill
+          onError={() => setFailedImageUrl(visibleImageUrl)}
+          sizes={sizes}
+          src={visibleImageUrl}
+          unoptimized={unoptimized}
+        />
+      ) : (
+        <>
+          <span className="absolute -left-8 -top-8 h-32 w-32 rounded-full border-[18px] border-white/60" />
+          <span className="absolute -bottom-12 -right-8 h-40 w-40 rounded-full bg-[#d6eadc]/70" />
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 64 64"
+            fill="none"
+            className="relative h-16 w-16 text-brand"
+            stroke="currentColor"
+            strokeWidth="1.7"
+          >
+            <path
+              d="m12 22 20-10 20 10v22L32 54 12 44V22Z"
+              strokeLinejoin="round"
+            />
+            <path d="m12 22 20 11 20-11M32 33v21" strokeLinejoin="round" />
+            <path d="m22 17 20 11" strokeLinecap="round" />
+          </svg>
+        </>
+      )}
+    </div>
+  );
+}
